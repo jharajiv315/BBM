@@ -9,7 +9,7 @@ import { PageHead, usePendingCount } from "@/components/shell";
 import { AttendanceRow, Avatar, Button, Chip, ConfirmDialog, Field, inputCls, Modal, ModeChip, Section, Stat, StateChip } from "@/components/ui";
 import { useApp, useNow } from "@/lib/app";
 import { dayInfo, lateBufferForMonth, leaveBalances, summarize, type DayInfo } from "@/lib/attendance";
-import { checkInAgain, checkOut, requestOffsite, signOut, submitLateReason } from "@/lib/db";
+import { checkInAgain, checkOut, requestOffsite, requestRemoteLogin, signOut, submitLateReason, submitLocation } from "@/lib/db";
 import { getPosition } from "@/lib/geo";
 import { buildDaySummary } from "@/lib/summary";
 import { addDaysKey, daysBetween, fmtDuration, fmtHHmm, fmtKey, fmtTime, toKey } from "@/lib/time";
@@ -51,6 +51,9 @@ export default function OverviewPage() {
   const [busy, setBusy] = useState(false);
   const [lateReason, setLateReason] = useState("");
   const [offsiteOpen, setOffsiteOpen] = useState(false);
+  const [away, setAway] = useState<{ coords: { lat: number; lng: number; accuracy: number }; distance: number } | null>(null);
+  const [awayReason, setAwayReason] = useState<OffsiteReasonCategory>("wfh");
+  const [awayNote, setAwayNote] = useState("");
 
   const info = dayInfo(me.id, today, rules, me.joinedOn, now);
 
@@ -94,6 +97,34 @@ export default function OverviewPage() {
     setConfirm(false);
   };
 
+  const doCheckIn = async () => {
+    setBusy(true);
+    await run(async () => {
+      const coords = await getPosition().catch(() => {
+        throw new Error("We could not get your location. Allow location for this site and try again.");
+      });
+      const result = await submitLocation(me.id, coords);
+      if (result.step === "weak")
+        throw new Error("Weak GPS signal. Move near a window and try again.");
+      if (result.step === "outside") {
+        setAway({ coords, distance: result.distance });
+        throw new Error("You are outside the office radius. Choose a reason and request approval to check in.");
+      }
+      setAway(null);
+    }, "You are checked in.");
+    setBusy(false);
+  };
+
+  const doRequestApproval = async () => {
+    if (!away) return;
+    setBusy(true);
+    await run(async () => {
+      await requestRemoteLogin(me.id, away.coords, awayNote, awayReason);
+      setAway(null);
+    }, "Approval requested. An admin will approve your check-in.");
+    setBusy(false);
+  };
+
   const doCheckInAgain = async () => {
     setBusy(true);
     await run(async () => {
@@ -122,7 +153,7 @@ export default function OverviewPage() {
         }
       />
 
-      {!isSuper && <div className="px-5 sm:px-8">
+      <div className="px-5 sm:px-8">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[15px] text-muted">
           <StateChip state={info.state} />
           <ModeChip mode={info.checkIn ? info.mode : undefined} />
@@ -133,6 +164,27 @@ export default function OverviewPage() {
             </span>
           )}
         </div>
+        {!info.checkIn && (
+          <Button className="mt-6 w-full sm:w-auto sm:min-w-48" onClick={doCheckIn} loading={busy}>
+            {!busy && <LogIn size={17} />} Check in
+          </Button>
+        )}
+        {away && !info.checkIn && (
+          <div className="mt-4 max-w-xl space-y-3">
+            <p className="text-[15px] text-muted">
+              You are {Math.round(away.distance)} m from the office. Request approval to check in:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {OFFSITE_REASONS.map((r) => (
+                <Button key={r.id} variant={awayReason === r.id ? "primary" : "secondary"} onClick={() => setAwayReason(r.id)}>
+                  {r.label}
+                </Button>
+              ))}
+            </div>
+            <input className={inputCls} placeholder="Note (required for other official work)" value={awayNote} onChange={(e) => setAwayNote(e.target.value)} />
+            <Button onClick={doRequestApproval} loading={busy}>Request approval</Button>
+          </div>
+        )}
         {info.working && (
           <Button className="mt-6 w-full sm:w-auto sm:min-w-48" onClick={() => setConfirm(true)}>
             <LogOut size={17} /> Check out
@@ -154,7 +206,7 @@ export default function OverviewPage() {
             </Button>
           </div>
         )}
-      </div>}
+      </div>
 
       {!isSuper && (
         <div className="px-5 pt-6 sm:px-8">

@@ -419,7 +419,6 @@ export function createCore(env: CoreEnv) {
     await tick();
     const db = readDB();
     const u = actor(db, actorId);
-    if (!keepsAttendance(u)) return fail("Attendance is not kept for the founder.");
     const today = todayKey();
     const rec = db.attendance.find((a) => a.userId === u.id && a.date === today);
     if (!rec?.checkIn) return fail("You have not checked in today.");
@@ -437,7 +436,6 @@ export function createCore(env: CoreEnv) {
     await tick();
     const db = readDB();
     const u = actor(db, actorId);
-    if (!keepsAttendance(u)) return fail("Attendance is not kept for the founder.");
     const today = todayKey();
     const rec = db.attendance.find((a) => a.userId === u.id && a.date === today);
     if (!rec?.checkIn || !rec.checkOut) return fail("You are not checked out today.");

@@ -1,6 +1,6 @@
 import { dayInfo, holidayOn, isWeeklyOff, rulesFrom, type DayInfo, type Rules } from "./attendance";
 import { addDaysKey, daysBetween, fmtKey, fmtTime, istHHmm, toKey } from "./time";
-import { keepsAttendance, type LoginRequest, type PublicUser, type Scope } from "./types";
+import { keepsAttendance, offsiteReasonLabel, type LoginRequest, type OffsiteRequest, type PublicUser, type Scope } from "./types";
 
 /** One day, told as a short story for admins. Pure: no storage access. */
 
@@ -24,6 +24,9 @@ export interface DaySummary {
   remote: RemoteRow[];
   onLeave: Row[];
   absent: Row[];
+  notCheckedIn: Row[];
+  sickLeave: Row[];
+  offsite: { user: PublicUser; request: OffsiteRequest }[];
   missingCheckout: Row[];
   rejected: { user: PublicUser; request: LoginRequest }[];
   headline: string[];
@@ -54,13 +57,21 @@ export function buildDaySummary(date: string, scope: Scope, rules: Rules, now = 
     late: present.filter((r) => r.info.late),
     leftEarly: present.filter((r) => r.info.checkOut && toMin(istHHmm(r.info.checkOut)) < endMin),
     remote: present
-      .filter((r) => r.info.mode === "remote")
+      .filter((r) => !!r.info.mode && r.info.mode !== "office")
       .map((r) => ({
         ...r,
         request: scope.loginRequests.find((q) => q.userId === r.user.id && q.date === date && q.status === "approved"),
       })),
     onLeave: rows.filter((r) => r.info.state === "On Leave" || (r.info.leave?.halfDay && !!r.info.checkIn)),
     absent: rows.filter((r) => r.info.state === "Absent"),
+    notCheckedIn: rows.filter((r) => r.info.state === "Awaiting"),
+    sickLeave: rows.filter((r) => r.info.leave?.type === "sick" && r.info.leave.status === "approved"),
+    offsite: (scope.offsiteRequests ?? [])
+      .filter((r) => r.date === date && r.status === "approved")
+      .flatMap((request) => {
+        const user = users.find((u) => u.id === request.userId);
+        return user ? [{ user, request }] : [];
+      }),
     missingCheckout: rows.filter((r) => r.info.missingCheckout),
     rejected: scope.loginRequests
       .filter((q) => q.date === date && q.status === "rejected")
@@ -93,10 +104,19 @@ export function buildDaySummary(date: string, scope: Scope, rules: Rules, now = 
     h.push(
       `${list(s.leftEarly.map((r) => `${first(r.user)} (${fmtTime(r.info.checkOut)})`))} left early.`
     );
-  if (s.late.length) h.push(`${list(s.late.map((r) => first(r.user)))} came in late.`);
+  if (s.late.length)
+    h.push(
+      `${list(s.late.map((r) => `${first(r.user)} (${r.info.lateMinutes} min${r.info.lateReason ? `, ${r.info.lateReason}` : ""})`))} came in late.`
+    );
+  for (const { user, request } of s.offsite)
+    h.push(
+      `${first(user)} was on ${offsiteReasonLabel(request.reasonCategory).toLowerCase()} from ${request.from} to ${request.to}${request.reason ? ` (${request.reason})` : ""}.`
+    );
+  if (s.notCheckedIn.length)
+    h.push(`${list(s.notCheckedIn.map((r) => first(r.user)))} ${s.notCheckedIn.length === 1 ? "has" : "have"} not checked in yet.`);
   if (s.absent.length) h.push(`${list(s.absent.map((r) => first(r.user)))} ${s.absent.length === 1 ? "was" : "were"} absent without leave.`);
   if (s.missingCheckout.length) h.push(`${list(s.missingCheckout.map((r) => first(r.user)))} did not check out.`);
-  if (!s.onLeave.length && !s.remote.length && !s.leftEarly.length && !s.late.length && !s.absent.length)
+  if (!s.onLeave.length && !s.remote.length && !s.leftEarly.length && !s.late.length && !s.absent.length && !s.notCheckedIn.length && !s.offsite.length)
     h.push("Everyone was in the office on time and stayed the full day.");
   return s;
 }
@@ -138,6 +158,50 @@ export function buildReview(scope: Scope, now = Date.now()): ReviewItem[] {
           ? `${nameOf(leaves[0].userId)}, ${leaves[0].from === leaves[0].to ? "" : `${fmtKey(leaves[0].from, "d MMM")} to `}${fmtKey(leaves[0].to, "d MMM")}`
           : some(leaves.map((l) => nameOf(l.userId))),
       href: "/leaves",
+    });
+
+  const offsite = (scope.offsiteRequests ?? []).filter(
+    (r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")
+  );
+  if (offsite.length)
+    items.push({
+      title: plural(offsite.length, "off-site request"),
+      detail: `${some(offsite.map((r) => nameOf(r.userId)))} waiting for shoot / off-site approval`,
+      href: "/requests",
+    });
+
+  const optional = (scope.optionalHolidayRequests ?? []).filter(
+    (r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")
+  );
+  if (optional.length)
+    items.push({
+      title: plural(optional.length, "optional holiday request"),
+      detail: some(optional.map((r) => nameOf(r.userId))),
+      href: "/requests",
+    });
+
+  const todaySummary = buildDaySummary(toKey(now), scope, rules, now);
+  if (todaySummary.late.length)
+    items.push({
+      title: plural(todaySummary.late.length, "late check-in today", "late check-ins today"),
+      detail: todaySummary.late
+        .map((r) => `${first(r.user)} ${r.info.lateMinutes} min${r.info.lateReason ? ` (${r.info.lateReason})` : ""}`)
+        .join(", "),
+      href: "/summary",
+    });
+  if (todaySummary.sickLeave.length)
+    items.push({
+      title: plural(todaySummary.sickLeave.length, "sick leave today", "sick leaves today"),
+      detail: todaySummary.sickLeave
+        .map((r) => `${first(r.user)}${r.info.leave?.reason ? ` (${r.info.leave.reason})` : ""}`)
+        .join(", "),
+      href: "/summary",
+    });
+  if (todaySummary.notCheckedIn.length && todaySummary.kind === "working")
+    items.push({
+      title: plural(todaySummary.notCheckedIn.length, "person not checked in", "people not checked in"),
+      detail: some(todaySummary.notCheckedIn.map((r) => first(r.user))),
+      href: "/team",
     });
 
   const missing = daysBetween(addDaysKey(yesterday, -6), yesterday).flatMap((d) =>

@@ -1,5 +1,20 @@
 export type Role = "super_admin" | "admin" | "employee";
 
+export type EmploymentType = "permanent" | "senior" | "probation" | "intern";
+
+export const EMPLOYMENT_TYPES: { id: EmploymentType; label: string }[] = [
+  { id: "permanent", label: "Permanent" },
+  { id: "senior", label: "Senior staff" },
+  { id: "probation", label: "Probation" },
+  { id: "intern", label: "Intern" },
+];
+
+export interface LeaveAllowance {
+  casual: number;
+  sick: number;
+  paid: number;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -9,6 +24,9 @@ export interface User {
   role: Role;
   active: boolean;
   joinedOn: string; // yyyy-MM-dd
+  employmentType?: EmploymentType;
+  /** Per-person yearly quota. Missing fields fall back to Settings. */
+  leaveAllowanceOverride?: Partial<LeaveAllowance>;
 }
 
 /** A user as the UI sees it: never carries the password. */
@@ -33,7 +51,21 @@ export const STATUSES: Status[] = [
   "Weekly Off",
 ];
 
-export type WorkMode = "office" | "remote";
+export type WorkMode = "office" | "remote" | "shoot" | "offsite";
+
+export type OffsiteReasonCategory = "wfh" | "shoot" | "other";
+
+export const OFFSITE_REASONS: { id: OffsiteReasonCategory; label: string }[] = [
+  { id: "shoot", label: "Shoot" },
+  { id: "wfh", label: "Work from home" },
+  { id: "other", label: "Other official work" },
+];
+
+export const offsiteReasonLabel = (c?: OffsiteReasonCategory) =>
+  OFFSITE_REASONS.find((r) => r.id === c)?.label ?? "Off-site work";
+
+export const workModeForReason = (c?: OffsiteReasonCategory): WorkMode =>
+  c === "shoot" ? "shoot" : c === "other" ? "offsite" : "remote";
 
 export interface AttendanceRecord {
   id: string;
@@ -45,6 +77,10 @@ export interface AttendanceRecord {
   checkOutAt?: Coords;
   mode?: WorkMode;
   statusOverride?: Status;
+  lateReason?: string;
+  lateReasonAt?: string;
+  /** Admin removed this late mark; it does not consume the monthly buffer. */
+  lateExcused?: boolean;
   corrected?: boolean;
   demo?: boolean;
 }
@@ -61,7 +97,36 @@ export interface LoginRequest {
   accuracy: number;
   distance: number;
   reason: string;
+  reasonCategory?: OffsiteReasonCategory;
   status: RequestStatus;
+  decidedBy?: string;
+  decidedAt?: string;
+  note?: string;
+}
+
+/** A shoot / off-site slot during (or instead of part of) a working day. */
+export interface OffsiteRequest {
+  id: string;
+  userId: string;
+  date: string; // yyyy-MM-dd IST
+  from: string; // HH:mm IST
+  to: string; // HH:mm IST
+  reasonCategory: OffsiteReasonCategory;
+  reason: string;
+  status: RequestStatus;
+  createdAt: string;
+  decidedBy?: string;
+  decidedAt?: string;
+  note?: string;
+}
+
+export interface OptionalHolidayRequest {
+  id: string;
+  userId: string;
+  holidayId: string;
+  date: string;
+  status: RequestStatus;
+  createdAt: string;
   decidedBy?: string;
   decidedAt?: string;
   note?: string;
@@ -93,10 +158,13 @@ export interface LeaveRequest {
   demo?: boolean;
 }
 
+export type HolidayKind = "mandatory" | "optional";
+
 export interface Holiday {
   id: string;
   date: string;
   name: string;
+  kind?: HolidayKind; // missing = mandatory (older saved data)
 }
 
 export interface Settings {
@@ -108,7 +176,15 @@ export interface Settings {
   lateAfter: string;
   halfDayHours: number;
   weeklyOff: number[]; // 0 = Sunday
-  leaveAllowance: { casual: number; sick: number; paid: number };
+  leaveAllowance: LeaveAllowance;
+  /** Monthly late-arrival buffer, in minutes (MOM: 180). */
+  lateBufferMinutes: number;
+  /** Minutes after workStart before an arrival counts as late. Configurable pending client confirmation. */
+  lateGraceMinutes: number;
+  /** Check-in at/after this IST time is a half day. Configurable pending client confirmation. */
+  halfDayAfter: string; // HH:mm
+  /** Counted working time is capped at this many minutes per day (MOM: 9 hours). */
+  maxWorkMinutes: number;
 }
 
 export interface AuditEntry {
@@ -131,6 +207,8 @@ export interface DB {
   holidays: Holiday[];
   settings: Settings;
   audit: AuditEntry[];
+  offsiteRequests: OffsiteRequest[];
+  optionalHolidayRequests: OptionalHolidayRequest[];
 }
 
 /** What one signed-in person is allowed to read. Built by the data layer. */
@@ -145,6 +223,8 @@ export interface Scope {
   holidays: Holiday[];
   settings: Settings;
   audit: AuditEntry[];
+  offsiteRequests: OffsiteRequest[];
+  optionalHolidayRequests: OptionalHolidayRequest[];
 }
 
 export interface Coords {

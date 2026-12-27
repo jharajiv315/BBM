@@ -114,7 +114,9 @@ export function usePendingCount() {
   if (!isAdmin) return 0;
   return (
     scope.loginRequests.filter((r) => r.status === "pending" && r.userId !== me.id).length +
-    scope.leaves.filter((l) => l.status === "pending" && (l.userId !== me.id || me.role === "super_admin")).length
+    scope.leaves.filter((l) => l.status === "pending" && (l.userId !== me.id || me.role === "super_admin")).length +
+    (scope.offsiteRequests ?? []).filter((r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")).length +
+    (scope.optionalHolidayRequests ?? []).filter((r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")).length
   );
 }
 
@@ -127,7 +129,9 @@ function useRequestAlerts() {
     if (!isAdmin) return;
     const logins = scope.loginRequests.filter((r) => r.status === "pending" && r.userId !== me.id);
     const leaves = scope.leaves.filter((l) => l.status === "pending" && l.userId !== me.id);
-    const ids = [...logins, ...leaves].map((x) => x.id);
+    const offsite = (scope.offsiteRequests ?? []).filter((r) => r.status === "pending" && r.userId !== me.id);
+    const optional = (scope.optionalHolidayRequests ?? []).filter((r) => r.status === "pending" && r.userId !== me.id);
+    const ids = [...logins, ...leaves, ...offsite, ...optional].map((x) => x.id);
     if (!seen.current) {
       seen.current = new Set(ids);
       return;
@@ -141,6 +145,12 @@ function useRequestAlerts() {
     for (const l of leaves)
       if (!seen.current.has(l.id))
         toast.info(`${userName(l.userId)} applied for leave.`, { href: "/leaves", label: "Review leave" });
+    for (const r of offsite)
+      if (!seen.current.has(r.id))
+        toast.info(`${userName(r.userId)} requested shoot / off-site time.`, { href: "/requests", label: "Review request" });
+    for (const r of optional)
+      if (!seen.current.has(r.id))
+        toast.info(`${userName(r.userId)} requested an optional holiday.`, { href: "/requests", label: "Review request" });
     ids.forEach((id) => seen.current!.add(id));
   }, [scope, me.id, isAdmin, userName, toast]);
 }

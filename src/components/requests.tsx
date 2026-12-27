@@ -3,10 +3,10 @@
 import { Check, ExternalLink, MapPin, X } from "lucide-react";
 import { useState } from "react";
 import { useApp } from "@/lib/app";
-import { cancelLeave, decideLeave, decideLoginRequest } from "@/lib/db";
+import { cancelLeave, cancelOffsite, cancelOptionalHoliday, decideLeave, decideLoginRequest, decideOffsite, decideOptionalHoliday } from "@/lib/db";
 import { fmtDistance, mapsLink } from "@/lib/geo";
-import { fmtDateTime, fmtKey } from "@/lib/time";
-import type { LeaveRequest, LeaveType, LoginRequest } from "@/lib/types";
+import { fmtDateTime, fmtHHmm, fmtKey } from "@/lib/time";
+import { offsiteReasonLabel, type LeaveRequest, type LeaveType, type LoginRequest, type OffsiteRequest, type OptionalHolidayRequest } from "@/lib/types";
 import { Avatar, Button, Chip, ConfirmDialog, Field, inputCls, Modal, RequestChip, type Tone } from "./ui";
 
 export const LEAVE_TONE: Record<LeaveType, Tone> = {
@@ -210,8 +210,11 @@ export function LoginRequestCard({ request: r }: { request: LoginRequest }) {
           <dd className="text-2xl font-semibold tracking-[-0.04em]">±{Math.round(r.accuracy)} m</dd>
         </div>
       </dl>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Chip tone="sand" solid>{offsiteReasonLabel(r.reasonCategory)}</Chip>
+      </div>
       <p className="mt-2 text-[15px] text-ink">
-        <span className="text-muted">Reason: </span>
+        <span className="text-muted">Note: </span>
         {r.reason || "Not given"}
       </p>
       <a
@@ -245,6 +248,119 @@ export function LoginRequestCard({ request: r }: { request: LoginRequest }) {
             () => decideLoginRequest(me.id, r.id, decision!, note),
             decision === "approved" ? "Approved. They are being logged in." : "Request rejected."
           );
+          setDecision(null);
+        }}
+      />
+    </div>
+  );
+}
+
+
+export function OffsiteCard({ request: r }: { request: OffsiteRequest }) {
+  const { me, isAdmin, isSuper, userName, run } = useApp();
+  const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
+  const own = r.userId === me.id;
+  const canDecide = isAdmin && r.status === "pending" && (!own || isSuper);
+  const canCancel = (own || isSuper) && (r.status === "pending" || r.status === "approved");
+  return (
+    <div className="border-b border-line py-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar name={userName(r.userId)} size={38} />
+          <div className="min-w-0">
+            <p className="truncate text-xl font-semibold tracking-[-0.035em]">{userName(r.userId)}</p>
+            <p className="text-[13px] text-muted">
+              {fmtKey(r.date, "EEE, d MMM yyyy")} · {fmtHHmm(r.from)} – {fmtHHmm(r.to)}
+            </p>
+          </div>
+        </div>
+        <RequestChip status={r.status} />
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Chip tone="sand" solid>{offsiteReasonLabel(r.reasonCategory)}</Chip>
+      </div>
+      {r.reason && <p className="mt-2 text-[15px] text-ink">{r.reason}</p>}
+      <DecisionLine by={r.decidedBy} at={r.decidedAt} note={r.note} />
+      {(canDecide || canCancel) && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canDecide && (
+            <>
+              <Button size="sm" variant="success" onClick={() => setDecision("approved")}>
+                <Check size={15} /> Approve
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setDecision("rejected")}>
+                <X size={15} /> Reject
+              </Button>
+            </>
+          )}
+          {canCancel && (
+            <Button size="sm" variant="ghost" onClick={() => run(() => cancelOffsite(me.id, r.id), "Off-site request cancelled.")}>
+              Cancel request
+            </Button>
+          )}
+        </div>
+      )}
+      <DecideModal
+        decision={decision}
+        subject="this off-site slot"
+        onClose={() => setDecision(null)}
+        onConfirm={async (note) => {
+          await run(() => decideOffsite(me.id, r.id, decision!, note), decision === "approved" ? "Off-site slot approved." : "Off-site slot rejected.");
+          setDecision(null);
+        }}
+      />
+    </div>
+  );
+}
+
+export function OptionalHolidayCard({ request: r }: { request: OptionalHolidayRequest }) {
+  const { me, scope, isAdmin, isSuper, userName, run } = useApp();
+  const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
+  const holiday = scope.holidays.find((h) => h.id === r.holidayId);
+  const own = r.userId === me.id;
+  const canDecide = isAdmin && r.status === "pending" && (!own || isSuper);
+  const canCancel = (own || isSuper) && (r.status === "pending" || r.status === "approved");
+  return (
+    <div className="border-b border-line py-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar name={userName(r.userId)} size={38} />
+          <div className="min-w-0">
+            <p className="truncate text-xl font-semibold tracking-[-0.035em]">{userName(r.userId)}</p>
+            <p className="text-[13px] text-muted">
+              {holiday?.name ?? "Optional holiday"} · {fmtKey(r.date, "EEE, d MMM yyyy")}
+            </p>
+          </div>
+        </div>
+        <RequestChip status={r.status} />
+      </div>
+      <p className="mt-2 text-[15px] text-muted">Optional festival holiday. If approved, it does not use paid leave.</p>
+      <DecisionLine by={r.decidedBy} at={r.decidedAt} note={r.note} />
+      {(canDecide || canCancel) && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canDecide && (
+            <>
+              <Button size="sm" variant="success" onClick={() => setDecision("approved")}>
+                <Check size={15} /> Approve
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setDecision("rejected")}>
+                <X size={15} /> Reject
+              </Button>
+            </>
+          )}
+          {canCancel && (
+            <Button size="sm" variant="ghost" onClick={() => run(() => cancelOptionalHoliday(me.id, r.id), "Optional holiday request cancelled.")}>
+              Cancel request
+            </Button>
+          )}
+        </div>
+      )}
+      <DecideModal
+        decision={decision}
+        subject="this optional holiday"
+        onClose={() => setDecision(null)}
+        onConfirm={async (note) => {
+          await run(() => decideOptionalHoliday(me.id, r.id, decision!, note), decision === "approved" ? "Optional holiday approved." : "Optional holiday rejected.");
           setDecision(null);
         }}
       />

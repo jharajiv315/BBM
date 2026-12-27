@@ -17,7 +17,7 @@ export default function ProfilePage() {
   const [cur, setCur] = useState("");
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
-  const balances = leaveBalances(me.id, Number(todayKey().slice(0, 4)), scope.leaves, scope.settings);
+  const balances = leaveBalances(me.id, Number(todayKey().slice(0, 4)), scope.leaves, scope.settings, me);
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();

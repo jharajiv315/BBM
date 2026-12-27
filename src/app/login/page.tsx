@@ -34,7 +34,7 @@ import {
 import { fmtDistance, GeoError, getPosition, type GeoErrorKind } from "@/lib/geo";
 import { buildReview, type ReviewItem } from "@/lib/summary";
 import { fmtDateTime } from "@/lib/time";
-import { isAdminRole, ROLE_LABEL, type Coords, type PublicUser } from "@/lib/types";
+import { isAdminRole, OFFSITE_REASONS, ROLE_LABEL, type Coords, type OffsiteReasonCategory, type PublicUser } from "@/lib/types";
 
 type Stage =
   | { s: "boot" }
@@ -340,13 +340,18 @@ function Away({
   onSent: () => void;
 }) {
   const [reason, setReason] = useState("");
+  const [category, setCategory] = useState<OffsiteReasonCategory>("shoot");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const send = async () => {
+    if (category === "other" && !reason.trim()) {
+      setError("Please add a short note for other official work.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      await requestRemoteLogin(stage.user.id, stage.coords, reason);
+      await requestRemoteLogin(stage.user.id, stage.coords, reason, category);
       onSent();
     } catch (e) {
       setError(msg(e));
@@ -375,7 +380,25 @@ function Away({
           <dd className="mt-0.5 text-[32px] font-semibold leading-none tracking-[-0.045em]">{acc}</dd>
         </div>
       </dl>
-      <Field label="Reason (optional)" hint="Your admin will see this with your request.">
+      <fieldset className="mb-4">
+        <legend className="mb-1.5 text-[13px] font-semibold">Reason</legend>
+        <div className="grid grid-cols-3 gap-2">
+          {OFFSITE_REASONS.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              aria-pressed={category === r.id}
+              onClick={() => setCategory(r.id)}
+              className={`min-h-11 rounded-xl border px-2 text-[13px] font-semibold ${
+                category === r.id ? "border-berry bg-berry text-white" : "border-line bg-white text-ink hover:bg-blush"
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <Field label={category === "other" ? "Note" : "Note (optional)"} hint="Your admin will see this with your request.">
         <textarea
           className={`${inputCls} h-20 resize-none py-2.5`}
           placeholder="For example: client shoot in Andheri today"
@@ -556,7 +579,7 @@ function Waiting({ onEnter, onBack }: { onEnter: (name: string) => void; onBack:
           ["Sent", fmtDateTime(r.createdAt)],
           ["Distance from office", fmtDistance(r.distance)],
           ["GPS accuracy", `±${Math.round(r.accuracy)} m`],
-          ["Reason", r.reason || "Not given"],
+          ["Reason", `${r.reasonCategory === "shoot" ? "Shoot" : r.reasonCategory === "wfh" ? "Work from home" : "Other official work"}${r.reason ? ` — ${r.reason}` : ""}`],
         ].map(([k, v]) => (
           <div key={k} className="flex justify-between gap-4 py-2.5">
             <dt className="text-muted">{k}</dt>

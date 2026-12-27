@@ -1,4 +1,4 @@
-import { addPlaces, buildSeed, DB_VERSION } from "@/data/seed";
+import { addPlaces, buildSeed, DB_VERSION, upgradeDB } from "@/data/seed";
 import type { DB } from "@/lib/types";
 
 /**
@@ -35,9 +35,10 @@ export function readDB(): DB {
     try {
       const db = JSON.parse(raw) as DB;
       if (db.version === DB_VERSION) return db;
-      if (db.version === 1) {
-        // Version 2 added locations. Everything already saved is kept.
-        const next = { ...addPlaces(db), version: DB_VERSION };
+      if (db.version === 1 || db.version === 2) {
+        // v2 added locations; v3 adds the late buffer, off-site slots and
+        // optional holidays. Everything already saved is kept.
+        const next = upgradeDB(db.version === 1 ? addPlaces(db) : db);
         window.localStorage.setItem(KEY, JSON.stringify(next));
         return next;
       }

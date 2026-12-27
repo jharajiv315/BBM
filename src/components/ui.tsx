@@ -3,8 +3,10 @@
 import {
   AlertTriangle,
   Building2,
+  Camera,
   CheckCircle2,
   Loader2,
+  MapPin,
   Wifi,
   X,
 } from "lucide-react";
@@ -152,11 +154,25 @@ export function StateChip({ state, solid }: { state: DayState; solid?: boolean }
 
 export function ModeChip({ mode, solid }: { mode?: WorkMode; solid?: boolean }) {
   if (!mode) return null;
-  return mode === "remote" ? (
-    <Chip tone="lavender" solid={solid} icon={<Wifi size={12} />}>
-      Remote
-    </Chip>
-  ) : (
+  if (mode === "remote")
+    return (
+      <Chip tone="lavender" solid={solid} icon={<Wifi size={12} />}>
+        Remote
+      </Chip>
+    );
+  if (mode === "shoot")
+    return (
+      <Chip tone="sand" solid={solid} icon={<Camera size={12} />}>
+        Shoot
+      </Chip>
+    );
+  if (mode === "offsite")
+    return (
+      <Chip tone="lavender" solid={solid} icon={<MapPin size={12} />}>
+        Off-site
+      </Chip>
+    );
+  return (
     <Chip tone="pink" solid={solid} icon={<Building2 size={12} />}>
       Office
     </Chip>
@@ -393,6 +409,12 @@ export function AttendanceRow({
           <StateChip state={info.state} />
           {leave && !info.checkIn && <span className="text-[13px] text-muted">{leave}</span>}
           <ModeChip mode={info.checkIn ? info.mode : undefined} />
+          {info.lateMinutes > 0 && (
+            <Chip tone={info.lateExcused ? "gray" : "peach"}>
+              {info.lateExcused ? `Late ${info.lateMinutes} min · excused` : `Late ${info.lateMinutes} min`}
+            </Chip>
+          )}
+          {info.offsiteMinutes > 0 && <Chip tone="sand">Off-site {fmtDuration(info.offsiteMinutes)}</Chip>}
           {info.missingCheckout && (
             <Chip tone="rose" icon={<AlertTriangle size={13} />}>
               Missing check-out

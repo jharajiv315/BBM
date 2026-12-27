@@ -9,7 +9,7 @@ import { useApp } from "@/lib/app";
 import { addHoliday, deleteHoliday, resetDemoData, saveSettings } from "@/lib/db";
 import { getPosition, mapsLink } from "@/lib/geo";
 import { fmtKey, todayKey } from "@/lib/time";
-import type { Settings } from "@/lib/types";
+import type { HolidayKind, Settings } from "@/lib/types";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -23,6 +23,7 @@ export default function SettingsPage() {
   const [reset, setReset] = useState(false);
   const [hDate, setHDate] = useState("");
   const [hName, setHName] = useState("");
+  const [hKind, setHKind] = useState<HolidayKind>("mandatory");
   const today = todayKey();
 
   // Pick up changes saved in another tab, unless there are unsaved edits here.
@@ -99,11 +100,20 @@ export default function SettingsPage() {
             <Field label="Office ends">
               <input className={inputCls} type="time" value={s.workEnd} onChange={(e) => set({ workEnd: e.target.value })} required />
             </Field>
-            <Field label="Late after">
-              <input className={inputCls} type="time" value={s.lateAfter} onChange={(e) => set({ lateAfter: e.target.value })} required />
+            <Field label="Late grace (minutes)" hint="Arrival within this time after office start is not late.">
+              <input className={inputCls} type="number" min={0} max={240} step={1} value={Number.isNaN(s.lateGraceMinutes) ? "" : s.lateGraceMinutes} onChange={(e) => set({ lateGraceMinutes: num(e.target.value) })} required />
+            </Field>
+            <Field label="Half day if check-in at/after">
+              <input className={inputCls} type="time" value={s.halfDayAfter} onChange={(e) => set({ halfDayAfter: e.target.value })} required />
             </Field>
             <Field label="Half day under (hours)">
               <input className={inputCls} type="number" min={0.5} step={0.5} value={Number.isNaN(s.halfDayHours) ? "" : s.halfDayHours} onChange={(e) => set({ halfDayHours: num(e.target.value) })} required />
+            </Field>
+            <Field label="Monthly late buffer (minutes)" hint="After this is used, a late reason is required.">
+              <input className={inputCls} type="number" min={0} step={5} value={Number.isNaN(s.lateBufferMinutes) ? "" : s.lateBufferMinutes} onChange={(e) => set({ lateBufferMinutes: num(e.target.value) })} required />
+            </Field>
+            <Field label="Max counted hours / day">
+              <input className={inputCls} type="number" min={1} max={24} step={0.5} value={Number.isNaN(s.maxWorkMinutes) ? "" : s.maxWorkMinutes / 60} onChange={(e) => set({ maxWorkMinutes: num(e.target.value) * 60 })} required />
             </Field>
           </div>
           <fieldset className="mt-4">
@@ -170,7 +180,7 @@ export default function SettingsPage() {
           className="flex flex-wrap items-end gap-3"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (await run(() => addHoliday(me.id, hDate, hName), "Holiday added.")) {
+            if (await run(() => addHoliday(me.id, hDate, hName, hKind), "Holiday added.")) {
               setHDate("");
               setHName("");
             }
@@ -182,6 +192,12 @@ export default function SettingsPage() {
           <Field label="Name" className="min-w-[200px] flex-1 sm:max-w-xs">
             <input className={inputCls} value={hName} onChange={(e) => setHName(e.target.value)} placeholder="For example: Diwali" required />
           </Field>
+          <Field label="Type">
+            <select className={inputCls} value={hKind} onChange={(e) => setHKind(e.target.value as HolidayKind)}>
+              <option value="mandatory">Mandatory holiday</option>
+              <option value="optional">Optional festival holiday</option>
+            </select>
+          </Field>
           <Button type="submit" disabled={!hDate || !hName.trim()}>
             Add holiday
           </Button>
@@ -192,7 +208,10 @@ export default function SettingsPage() {
               {[...upcoming, ...past].map((h) => (
                 <li key={h.id} className={`flex items-center gap-3 py-1.5 text-[15px] ${h.date < today ? "text-muted" : ""}`}>
                   <span className="w-36 shrink-0 font-semibold tabular-nums">{fmtKey(h.date, "EEE, d MMM yyyy")}</span>
-                  <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {h.name}
+                    {h.kind === "optional" && <span className="ml-2 text-xs font-semibold text-muted">Optional</span>}
+                  </span>
                   <button
                     onClick={() => run(() => deleteHoliday(me.id, h.id), "Holiday deleted.")}
                     aria-label={`Delete ${h.name}`}

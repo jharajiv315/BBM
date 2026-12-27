@@ -2,12 +2,12 @@
 
 import { Inbox } from "lucide-react";
 import { useState } from "react";
-import { LeaveCard, LoginRequestCard } from "@/components/requests";
+import { LeaveCard, LoginRequestCard, OffsiteCard, OptionalHolidayCard } from "@/components/requests";
 import { PageHead } from "@/components/shell";
 import { EmptyState, Section, Tabs } from "@/components/ui";
 import { useApp } from "@/lib/app";
 
-type Tab = "login" | "leave";
+type Tab = "login" | "leave" | "offsite" | "holiday";
 
 export default function RequestsPage() {
   const { scope, me, isSuper } = useApp();
@@ -17,14 +17,21 @@ export default function RequestsPage() {
   const leaves = [...scope.leaves].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const pendingLogins = logins.filter((r) => r.status === "pending");
   const pendingLeaves = leaves.filter((l) => l.status === "pending");
+  const offsite = [...(scope.offsiteRequests ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const optional = [...(scope.optionalHolidayRequests ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const pendingOffsite = offsite.filter((r) => r.status === "pending");
+  const pendingOptional = optional.filter((r) => r.status === "pending");
   const loginCount = pendingLogins.filter((r) => r.userId !== me.id).length;
   const leaveCount = pendingLeaves.filter((l) => l.userId !== me.id || isSuper).length;
+  const offsiteCount = pendingOffsite.filter((r) => r.userId !== me.id || isSuper).length;
+  const optionalCount = pendingOptional.filter((r) => r.userId !== me.id || isSuper).length;
+  const total = loginCount + leaveCount + offsiteCount + optionalCount;
 
   const grid = "grid gap-x-14 md:grid-cols-2";
 
   return (
     <>
-      <PageHead title="Requests," lead={loginCount + leaveCount ? `${loginCount + leaveCount} waiting for you.` : "nothing is waiting."} />
+      <PageHead title="Requests," lead={total ? `${total} waiting for you.` : "nothing is waiting."} />
       <div className="px-5 pt-4 sm:px-8">
         <Tabs
           label="Request type"
@@ -33,6 +40,8 @@ export default function RequestsPage() {
           items={[
             { id: "login", label: "Login requests", count: loginCount },
             { id: "leave", label: "Leave requests", count: leaveCount },
+            { id: "offsite", label: "Shoot / off-site", count: offsiteCount },
+            { id: "holiday", label: "Optional holidays", count: optionalCount },
           ]}
         />
       </div>
@@ -65,7 +74,7 @@ export default function RequestsPage() {
             )}
           </Section>
         </div>
-      ) : (
+      ) : tab === "leave" ? (
         <div key="leave" className="animate-fade">
           <Section title="Waiting">
             {pendingLeaves.length ? (
@@ -91,6 +100,36 @@ export default function RequestsPage() {
             ) : (
               <p className="text-sm text-muted">No past leave requests yet.</p>
             )}
+          </Section>
+        </div>
+      ) : tab === "offsite" ? (
+        <div key="offsite" className="animate-fade">
+          <Section title="Waiting">
+            {pendingOffsite.length ? (
+              <div className={grid}>{pendingOffsite.map((r) => <OffsiteCard key={r.id} request={r} />)}</div>
+            ) : (
+              <EmptyState icon={<Inbox size={20} />} title="No off-site requests are waiting" text="Shoot, WFH and other official-work slots will appear here." />
+            )}
+          </Section>
+          <Section title="History">
+            {offsite.some((r) => r.status !== "pending") ? (
+              <div className={grid}>{offsite.filter((r) => r.status !== "pending").slice(0, 30).map((r) => <OffsiteCard key={r.id} request={r} />)}</div>
+            ) : <p className="text-sm text-muted">No past off-site requests yet.</p>}
+          </Section>
+        </div>
+      ) : (
+        <div key="holiday" className="animate-fade">
+          <Section title="Waiting">
+            {pendingOptional.length ? (
+              <div className={grid}>{pendingOptional.map((r) => <OptionalHolidayCard key={r.id} request={r} />)}</div>
+            ) : (
+              <EmptyState icon={<Inbox size={20} />} title="No optional holiday requests are waiting" text="Requests for optional festival holidays will appear here." />
+            )}
+          </Section>
+          <Section title="History">
+            {optional.some((r) => r.status !== "pending") ? (
+              <div className={grid}>{optional.filter((r) => r.status !== "pending").slice(0, 30).map((r) => <OptionalHolidayCard key={r.id} request={r} />)}</div>
+            ) : <p className="text-sm text-muted">No past optional holiday requests yet.</p>}
           </Section>
         </div>
       )}

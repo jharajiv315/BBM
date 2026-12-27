@@ -140,7 +140,28 @@ export default function SummaryPage() {
 
         <Group tone="sand" title="Came in late" count={s.late.length}>
           {s.late.map(({ user, info }) => (
-            <Person key={user.id} name={user.name} line={`Checked in at ${fmtTime(info.checkIn)}`} />
+            <Person
+              key={user.id}
+              name={user.name}
+              line={`Checked in at ${fmtTime(info.checkIn)} · ${info.lateMinutes} min late`}
+              extra={info.lateReason ? <p className="mt-1 text-[13px] text-muted">Reason: “{info.lateReason}”</p> : undefined}
+            />
+          ))}
+        </Group>
+
+        <Group tone="peach" title="Shoot / off-site (approved)" count={s.offsite.length}>
+          {s.offsite.map(({ user, request }) => (
+            <Person
+              key={request.id}
+              name={user.name}
+              line={`${request.from} – ${request.to}${request.reason ? ` · ${request.reason}` : ""}`}
+            />
+          ))}
+        </Group>
+
+        <Group tone="gray" title="Not checked in yet" count={s.notCheckedIn.length}>
+          {s.notCheckedIn.map(({ user }) => (
+            <Person key={user.id} name={user.name} line="No check-in yet" />
           ))}
         </Group>
 

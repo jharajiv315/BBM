@@ -35,7 +35,7 @@ export default function TeamOverviewPage() {
         <div className="grid grid-cols-3 gap-x-4 gap-y-7 pt-1 sm:grid-cols-6">
           <Stat tone="green" label="Present" value={count((r) => !!r.info.checkIn)} />
           <Stat tone="peach" label="Late" value={count((r) => !!r.info.checkIn && r.info.late)} />
-          <Stat tone="lavender" label="Remote" value={count((r) => !!r.info.checkIn && r.info.mode === "remote")} />
+          <Stat tone="lavender" label="Remote" value={count((r) => !!r.info.checkIn && !!r.info.mode && r.info.mode !== "office")} />
           <Stat tone="pink" label="On leave" value={count((r) => r.info.state === "On Leave")} />
           <Stat tone="rose" label="Absent" value={count((r) => r.info.state === "Absent")} />
           <Link href="/requests" className="hover:opacity-70">

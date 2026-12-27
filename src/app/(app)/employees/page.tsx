@@ -7,7 +7,7 @@ import { Avatar, Button, Chip, EmptyState, Field, inputCls, Modal, Section } fro
 import { useApp } from "@/lib/app";
 import { saveUser, type UserInput } from "@/lib/db";
 import { fmtKey } from "@/lib/time";
-import { ROLE_LABEL, type PublicUser, type Role } from "@/lib/types";
+import { EMPLOYMENT_TYPES, ROLE_LABEL, type EmploymentType, type PublicUser, type Role } from "@/lib/types";
 
 export default function EmployeesPage() {
   const { scope, isSuper } = useApp();
@@ -66,6 +66,9 @@ export default function EmployeesPage() {
                   <Chip tone={u.active ? "green" : "rose"} solid>
                     {u.active ? "Active" : "Deactivated"}
                   </Chip>
+                  <Chip tone="gray" solid>
+                    {EMPLOYMENT_TYPES.find((t) => t.id === (u.employmentType ?? "permanent"))?.label}
+                  </Chip>
                   <span className="ml-auto text-xs text-muted">Joined {fmtKey(u.joinedOn, "MMM yyyy")}</span>
                 </div>
               </li>
@@ -91,6 +94,13 @@ function UserModal({ user, onClose }: { user: PublicUser | null; onClose: () => 
     role: user?.role ?? "employee",
     active: user?.active ?? true,
     password: "",
+    employmentType: user?.employmentType ?? "permanent",
+    leaveAllowanceOverride: user?.leaveAllowanceOverride,
+  });
+  const [quota, setQuota] = useState({
+    casual: user?.leaveAllowanceOverride?.casual?.toString() ?? "",
+    sick: user?.leaveAllowanceOverride?.sick?.toString() ?? "",
+    paid: user?.leaveAllowanceOverride?.paid?.toString() ?? "",
   });
   const [busy, setBusy] = useState(false);
   const set = <K extends keyof UserInput>(k: K, v: UserInput[K]) => setF((p) => ({ ...p, [k]: v }));
@@ -98,7 +108,20 @@ function UserModal({ user, onClose }: { user: PublicUser | null; onClose: () => 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const ok = await run(() => saveUser(me.id, { ...f, password: f.password || undefined }), user ? "Employee updated." : "Employee added.");
+    const override = Object.fromEntries(
+      Object.entries(quota)
+        .filter(([, v]) => v !== "")
+        .map(([k, v]) => [k, Number(v)])
+    );
+    const ok = await run(
+      () =>
+        saveUser(me.id, {
+          ...f,
+          password: f.password || undefined,
+          leaveAllowanceOverride: Object.keys(override).length ? override : undefined,
+        }),
+      user ? "Employee updated." : "Employee added."
+    );
     setBusy(false);
     if (ok) onClose();
   };
@@ -120,9 +143,9 @@ function UserModal({ user, onClose }: { user: PublicUser | null; onClose: () => 
         </Field>
         <Field label="Role" hint={self ? "You cannot change your own role." : "Admins approve requests and see all attendance."}>
           <select className={inputCls} value={f.role} disabled={self} onChange={(e) => set("role", e.target.value as Role)}>
-            {self && <option value="super_admin">Super Admin</option>}
             <option value="employee">Employee</option>
             <option value="admin">Admin</option>
+            <option value="super_admin">Super Admin</option>
           </select>
         </Field>
         <Field label="Status" hint={self ? "You cannot deactivate yourself." : "Deactivated people cannot log in."}>
@@ -131,6 +154,32 @@ function UserModal({ user, onClose }: { user: PublicUser | null; onClose: () => 
             <option value="0">Deactivated</option>
           </select>
         </Field>
+        <Field label="Employment type" hint="Interns and probation staff get no paid leave unless a quota is set below.">
+          <select
+            className={inputCls}
+            value={f.employmentType ?? "permanent"}
+            onChange={(e) => set("employmentType", e.target.value as EmploymentType)}
+          >
+            {EMPLOYMENT_TYPES.map((t) => (
+              <option key={t.id} value={t.id}>{t.label}</option>
+            ))}
+          </select>
+        </Field>
+        <div className="grid grid-cols-3 gap-3 sm:col-span-2">
+          {(["casual", "sick", "paid"] as const).map((k) => (
+            <Field key={k} label={`${k[0].toUpperCase()}${k.slice(1)} quota / year`} hint="Blank = company default">
+              <input
+                className={inputCls}
+                type="number"
+                min={0}
+                step={0.5}
+                value={quota[k]}
+                onChange={(e) => setQuota((q) => ({ ...q, [k]: e.target.value }))}
+                placeholder="Default"
+              />
+            </Field>
+          ))}
+        </div>
         <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel

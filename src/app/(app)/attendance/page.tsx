@@ -5,7 +5,7 @@ import { AttendanceCalendar } from "@/components/attendance-calendar";
 import { PageHead } from "@/components/shell";
 import { Chip } from "@/components/ui";
 import { useApp, useNow } from "@/lib/app";
-import { dayInfo, summarize } from "@/lib/attendance";
+import { dayInfo, lateBufferForMonth, summarize } from "@/lib/attendance";
 import { fmtDuration, monthKeys, toKey } from "@/lib/time";
 
 export default function MyAttendancePage() {
@@ -21,6 +21,7 @@ export default function MyAttendancePage() {
   );
   // Leave booked for later is on the calendar, but not counted as taken yet.
   const s = summarize(days.filter((d) => d.date <= today));
+  const buffer = lateBufferForMonth(me.id, `${ym.y}-${String(ym.m + 1).padStart(2, "0")}`, rules, me.joinedOn, now);
 
   const move = (n: number) => {
     const d = new Date(ym.y, ym.m + n, 1);
@@ -39,7 +40,11 @@ export default function MyAttendancePage() {
           <Chip tone="rose">{s.absent} absent</Chip>
           <Chip tone="pink">{s.onLeave} on leave</Chip>
           <Chip tone="sand">{days.filter((d) => d.state === "Holiday").length} holiday</Chip>
-          {s.remote > 0 && <span className="text-[13px] font-medium text-muted">{s.remote} remote</span>}
+          {s.remote > 0 && <span className="text-[13px] font-medium text-muted">{s.remote} remote / off-site</span>}
+          <Chip tone={buffer.remaining > 0 ? "green" : "rose"}>
+            Late buffer {buffer.remaining} of {buffer.allowance} min left
+          </Chip>
+          {buffer.excess > 0 && <Chip tone="rose">{buffer.excess} min over buffer</Chip>}
           {s.daysWithHours > 0 && (
             <span className="text-[13px] font-medium text-muted">Average day {fmtDuration(s.minutes / s.daysWithHours)}</span>
           )}

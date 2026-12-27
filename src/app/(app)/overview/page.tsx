@@ -6,14 +6,14 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { DayRows } from "@/components/day-rows";
 import { PageHead, usePendingCount } from "@/components/shell";
-import { AttendanceRow, Avatar, Button, ConfirmDialog, ModeChip, Section, Stat, StateChip } from "@/components/ui";
+import { AttendanceRow, Avatar, Button, Chip, ConfirmDialog, Field, inputCls, Modal, ModeChip, Section, Stat, StateChip } from "@/components/ui";
 import { useApp, useNow } from "@/lib/app";
-import { dayInfo, leaveBalances, summarize, type DayInfo } from "@/lib/attendance";
-import { checkInAgain, checkOut, signOut } from "@/lib/db";
+import { dayInfo, lateBufferForMonth, leaveBalances, summarize, type DayInfo } from "@/lib/attendance";
+import { checkInAgain, checkOut, requestOffsite, signOut, submitLateReason } from "@/lib/db";
 import { getPosition } from "@/lib/geo";
 import { buildDaySummary } from "@/lib/summary";
 import { addDaysKey, daysBetween, fmtDuration, fmtHHmm, fmtKey, fmtTime, toKey } from "@/lib/time";
-import { keepsAttendance } from "@/lib/types";
+import { keepsAttendance, OFFSITE_REASONS, offsiteReasonLabel, type OffsiteReasonCategory } from "@/lib/types";
 
 const words = (minutes: number) => {
   const h = Math.floor(minutes / 60);
@@ -49,6 +49,8 @@ export default function OverviewPage() {
   const pending = usePendingCount();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [lateReason, setLateReason] = useState("");
+  const [offsiteOpen, setOffsiteOpen] = useState(false);
 
   const info = dayInfo(me.id, today, rules, me.joinedOn, now);
 
@@ -71,7 +73,14 @@ export default function OverviewPage() {
   const inToday = team.filter((t) => t.info.checkIn).length;
   const people = team.length;
 
-  const balances = leaveBalances(me.id, Number(today.slice(0, 4)), scope.leaves, scope.settings);
+  const balances = leaveBalances(me.id, Number(today.slice(0, 4)), scope.leaves, scope.settings, me);
+  const buffer = lateBufferForMonth(me.id, today.slice(0, 7), rules, me.joinedOn, now);
+  const bufferToday = buffer.days.find((d) => d.date === today);
+  const reasonNeeded = !!bufferToday?.reasonRequired && !bufferToday.reason;
+  const myOffsite = (scope.offsiteRequests ?? [])
+    .filter((r) => r.userId === me.id)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 5);
   const left = balances.reduce((n, b) => n + b.remaining, 0);
 
   const doCheckOut = async () => {
@@ -89,7 +98,7 @@ export default function OverviewPage() {
     setBusy(true);
     await run(async () => {
       const coords =
-        info.mode === "remote"
+        info.mode && info.mode !== "office"
           ? undefined
           : await getPosition().catch(() => {
               throw new Error("We could not get your location. Allow location for this site and try again.");
@@ -146,6 +155,66 @@ export default function OverviewPage() {
           </div>
         )}
       </div>}
+
+      {!isSuper && (
+        <div className="px-5 pt-6 sm:px-8">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[15px] text-muted">
+            <Chip tone={buffer.remaining > 0 ? "green" : "rose"}>
+              Late buffer: {buffer.remaining} of {buffer.allowance} min left this month
+            </Chip>
+            {info.lateMinutes > 0 && (
+              <span>
+                Today late by {info.lateMinutes} min{info.lateExcused ? " (excused by admin)" : ""}
+              </span>
+            )}
+          </div>
+          {reasonNeeded && (
+            <form
+              className="mt-4 max-w-xl"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (await run(() => submitLateReason(me.id, today, lateReason), "Late reason sent to your admin."))
+                  setLateReason("");
+              }}
+            >
+              <Field label="Your late buffer is used up. Please add a reason for today." hint="Your admin will see this on the calendar and summary.">
+                <textarea
+                  className={`${inputCls} h-20 resize-none py-2.5`}
+                  value={lateReason}
+                  onChange={(e) => setLateReason(e.target.value)}
+                  maxLength={240}
+                  required
+                  placeholder="For example: train delay"
+                />
+              </Field>
+              <Button type="submit" className="mt-3" disabled={!lateReason.trim()}>
+                Send late reason
+              </Button>
+            </form>
+          )}
+          {bufferToday?.reason && (
+            <p className="mt-3 text-[15px] text-muted">Late reason today: “{bufferToday.reason}”</p>
+          )}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setOffsiteOpen(true)}>
+              Request shoot / off-site time
+            </Button>
+          </div>
+          {myOffsite.length > 0 && (
+            <ul className="mt-4 max-w-xl divide-y divide-line border-y border-line">
+              {myOffsite.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-3 text-[15px]">
+                  <span className="font-medium">{offsiteReasonLabel(r.reasonCategory)}</span>
+                  <span className="text-muted">
+                    {fmtKey(r.date, "d MMM")} · {fmtHHmm(r.from)} – {fmtHHmm(r.to)}
+                  </span>
+                  <span className="ml-auto text-[13px] font-medium capitalize text-muted">{r.status}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       <div className="px-5 pt-8 sm:px-8">
         <nav aria-label="Shortcuts" className="grid grid-cols-2 border-t border-line lg:grid-cols-4">
@@ -226,6 +295,7 @@ export default function OverviewPage() {
         </Section>
       </div>
 
+      {offsiteOpen && <OffsiteModal today={today} onClose={() => setOffsiteOpen(false)} />}
       <ConfirmDialog
         open={confirm}
         onClose={() => setConfirm(false)}
@@ -236,5 +306,82 @@ export default function OverviewPage() {
         confirmLabel="Yes, check out"
       />
     </>
+  );
+}
+
+
+function OffsiteModal({ today, onClose }: { today: string; onClose: () => void }) {
+  const { me, run } = useApp();
+  const [date, setDate] = useState(today);
+  const [from, setFrom] = useState("13:30");
+  const [to, setTo] = useState("16:30");
+  const [category, setCategory] = useState<OffsiteReasonCategory>("shoot");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal open onClose={onClose} title="Shoot / off-site time" wide>
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          const ok = await run(
+            () => requestOffsite(me.id, { date, from, to, reasonCategory: category, reason }),
+            "Off-site request sent for approval."
+          );
+          setBusy(false);
+          if (ok) onClose();
+        }}
+      >
+        <p className="text-sm text-muted">
+          Use this for a mid-day shoot or other official work. Approved time counts towards your working hours, up to the daily cap. Your location is not tracked continuously.
+        </p>
+        <fieldset>
+          <legend className="mb-1.5 text-[13px] font-semibold">Reason</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {OFFSITE_REASONS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                aria-pressed={category === r.id}
+                onClick={() => setCategory(r.id)}
+                className={`min-h-11 rounded-xl border px-2 text-[13px] font-semibold ${
+                  category === r.id ? "border-berry bg-berry text-white" : "border-line bg-white text-ink hover:bg-blush"
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <div className="grid grid-cols-3 gap-3">
+          <Field label="Date">
+            <input className={inputCls} type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          </Field>
+          <Field label="From">
+            <input className={inputCls} type="time" value={from} onChange={(e) => setFrom(e.target.value)} required />
+          </Field>
+          <Field label="To">
+            <input className={inputCls} type="time" value={to} onChange={(e) => setTo(e.target.value)} required />
+          </Field>
+        </div>
+        <Field label={category === "other" ? "Note" : "Note (optional)"}>
+          <textarea
+            className={`${inputCls} h-20 resize-none py-2.5`}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={240}
+            required={category === "other"}
+            placeholder="For example: Borivali client shoot"
+          />
+        </Field>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={busy} disabled={!date || !from || !to || to <= from}>
+            Send request
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }

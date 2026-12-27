@@ -15,11 +15,16 @@ import { atIST, fmtHHmm, istHHmm, todayKey, toKey } from "@/lib/time";
 import {
   isAdminRole,
   keepsAttendance,
+  workModeForReason,
   type Coords,
   type DB,
+  type EmploymentType,
+  type HolidayKind,
+  type LeaveAllowance,
   type LeaveRequest,
   type LeaveType,
   type LoginRequest,
+  type OffsiteReasonCategory,
   type PublicUser,
   type Role,
   type Scope,
@@ -174,8 +179,11 @@ export async function submitLocation(
 export async function requestRemoteLogin(
   userId: string,
   coords: Coords,
-  reason: string
+  reason: string,
+  reasonCategory: OffsiteReasonCategory = "other"
 ): Promise<LoginRequest> {
+  if (reasonCategory === "other" && !reason.trim())
+    return fail("Please add a short note for other official work.");
   await tick();
   const db = readDB();
   const u = actor(db, userId);
@@ -203,6 +211,7 @@ export async function requestRemoteLogin(
       db.settings.officeLng
     ),
     reason: reason.trim(),
+    reasonCategory,
     status: "pending",
   };
   db.loginRequests.push(req);
@@ -300,6 +309,8 @@ export async function fetchScope(actorId: string): Promise<Scope | null> {
     holidays: [...db.holidays].sort((a, b) => a.date.localeCompare(b.date)),
     settings: db.settings,
     audit: admin ? db.audit : [],
+    offsiteRequests: own(db.offsiteRequests ?? []),
+    optionalHolidayRequests: own(db.optionalHolidayRequests ?? []),
   };
 }
 
@@ -334,7 +345,7 @@ export async function checkInAgain(actorId: string, coords?: Coords) {
   const today = todayKey();
   const rec = db.attendance.find((a) => a.userId === u.id && a.date === today);
   if (!rec?.checkIn || !rec.checkOut) return fail("You are not checked out today.");
-  if (rec.mode !== "remote") {
+  if (!rec.mode || rec.mode === "office") {
     if (!coords) return fail("Your location is needed to check in again.");
     const { officeLat, officeLng, radiusM } = db.settings;
     if (coords.accuracy > WEAK_GPS_METERS)
@@ -377,7 +388,7 @@ export async function decideLoginRequest(
   req.note = note.trim() || undefined;
   // Remote check-in uses the time the person first asked, not the approval time.
   if (decision === "approved")
-    markCheckIn(db, req.userId, req.createdAt, "remote", { lat: req.lat, lng: req.lng, accuracy: req.accuracy });
+    markCheckIn(db, req.userId, req.createdAt, workModeForReason(req.reasonCategory), { lat: req.lat, lng: req.lng, accuracy: req.accuracy });
   writeDB(db);
 }
 
@@ -388,6 +399,7 @@ export interface CorrectionInput {
   checkOut: string; // HH:mm or ""
   mode: WorkMode | "";
   statusOverride: Status | "";
+  lateExcused?: boolean;
   reason: string;
 }
 
@@ -413,6 +425,7 @@ export async function correctAttendance(actorId: string, input: CorrectionInput)
     out: show(rec?.checkOut),
     mode: rec?.mode ?? "none",
     status: rec?.statusOverride ?? "auto",
+    late: rec?.lateExcused ? "excused" : "counted",
   };
   if (!rec) {
     rec = { id: uid("a"), userId: input.userId, date: input.date };
@@ -428,12 +441,14 @@ export async function correctAttendance(actorId: string, input: CorrectionInput)
   if (rec.checkOut !== oldOut) rec.checkOutAt = undefined;
   rec.mode = input.checkIn ? input.mode || rec.mode || "office" : undefined;
   rec.statusOverride = input.statusOverride || undefined;
+  if (input.lateExcused != null) rec.lateExcused = input.lateExcused || undefined;
   rec.corrected = true;
   const after = {
     in: show(rec.checkIn),
     out: show(rec.checkOut),
     mode: rec.mode ?? "none",
     status: rec.statusOverride ?? "auto",
+    late: rec.lateExcused ? "excused" : "counted",
   };
   const parts = (
     [
@@ -441,6 +456,7 @@ export async function correctAttendance(actorId: string, input: CorrectionInput)
       ["Check-out", before.out, after.out],
       ["Mode", before.mode, after.mode],
       ["Status", before.status, after.status],
+      ["Late mark", before.late, after.late],
     ] as const
   )
     .filter(([, b, c]) => b !== c)
@@ -469,7 +485,8 @@ function checkBalance(db: DB, leave: Pick<LeaveRequest, "userId" | "type" | "fro
     leave.userId,
     Number(leave.from.slice(0, 4)),
     db.leaves,
-    db.settings
+    db.settings,
+    db.users.find((u) => u.id === leave.userId)
   ).find((b) => b.type === leave.type)!;
   const free = bal.remaining - (includePending ? bal.pending : 0);
   if (leave.days > free)
@@ -505,7 +522,12 @@ export async function applyLeave(actorId: string, input: LeaveInput) {
   );
   if (clash)
     return fail("These dates overlap a leave you have already requested.");
-  const working = countWorkingDays(from, to, db.settings, db.holidays);
+  const optionalOff = new Set(
+    (db.optionalHolidayRequests ?? [])
+      .filter((r) => r.userId === u.id && r.status === "approved")
+      .map((r) => r.date)
+  );
+  const working = countWorkingDays(from, to, db.settings, db.holidays, optionalOff);
   if (working === 0)
     return fail("There are no working days in this range.");
   const days = halfDay ? 0.5 : working;
@@ -575,6 +597,8 @@ export interface UserInput {
   role: Role;
   active: boolean;
   password?: string;
+  employmentType?: EmploymentType;
+  leaveAllowanceOverride?: Partial<LeaveAllowance>;
 }
 
 export async function saveUser(actorId: string, input: UserInput) {
@@ -595,14 +619,24 @@ export async function saveUser(actorId: string, input: UserInput) {
     if (!u) return fail("Employee not found.");
     if (u.id === a.id && (input.role !== u.role || !input.active))
       return fail("You cannot change your own role or deactivate yourself.");
-    if (u.id !== a.id && input.role === "super_admin")
-      return fail("There can be only one super admin.");
-    Object.assign(u, { name, email, title: input.title.trim(), role: input.role, active: input.active });
+    // Multiple super admins are allowed; at least one must remain.
+    const otherSupers = db.users.filter(
+      (x) => x.id !== u.id && x.role === "super_admin" && x.active
+    ).length;
+    if (u.role === "super_admin" && (input.role !== "super_admin" || !input.active) && otherSupers === 0)
+      return fail("At least one active super admin is needed.");
+    Object.assign(u, {
+      name,
+      email,
+      title: input.title.trim(),
+      role: input.role,
+      active: input.active,
+      employmentType: input.employmentType ?? u.employmentType ?? "permanent",
+      leaveAllowanceOverride: input.leaveAllowanceOverride,
+    });
     if (input.password) u.password = input.password;
   } else {
     if (!input.password) return fail("Set a password for the new employee.");
-    if (input.role === "super_admin")
-      return fail("There can be only one super admin.");
     db.users.push({
       id: uid("u"),
       name,
@@ -612,6 +646,8 @@ export async function saveUser(actorId: string, input: UserInput) {
       active: input.active,
       password: input.password,
       joinedOn: todayKey(),
+      employmentType: input.employmentType ?? "permanent",
+      leaveAllowanceOverride: input.leaveAllowanceOverride,
     });
   }
   writeDB(db);
@@ -631,7 +667,8 @@ export async function changePassword(actorId: string, current: string, next: str
 /* Settings (super admin)                                              */
 /* ------------------------------------------------------------------ */
 
-export async function saveSettings(actorId: string, s: Settings) {
+export async function saveSettings(actorId: string, input: Settings) {
+  let s = input;
   await tick();
   const db = readDB();
   actor(db, actorId, "super");
@@ -640,24 +677,43 @@ export async function saveSettings(actorId: string, s: Settings) {
   if (!num(s.officeLng) || Math.abs(s.officeLng) > 180) return fail("Longitude must be between -180 and 180.");
   if (!num(s.radiusM) || s.radiusM < 10) return fail("Radius must be at least 10 metres.");
   if (!(s.workStart < s.workEnd)) return fail("Office end time must be after the start time.");
-  if (s.lateAfter < s.workStart || s.lateAfter >= s.workEnd) return fail("Late time must fall within office hours.");
   if (!num(s.halfDayHours) || s.halfDayHours <= 0) return fail("Half-day hours must be more than 0.");
   for (const k of ["casual", "sick", "paid"] as const)
     if (!num(s.leaveAllowance[k]) || s.leaveAllowance[k] < 0)
       return fail("Leave balances cannot be negative.");
   if (s.weeklyOff.length > 6) return fail("At least one working day is needed.");
+  if (!num(s.lateBufferMinutes) || s.lateBufferMinutes < 0)
+    return fail("Late buffer cannot be negative.");
+  if (!num(s.lateGraceMinutes) || s.lateGraceMinutes < 0 || s.lateGraceMinutes > 240)
+    return fail("Grace period must be between 0 and 240 minutes.");
+  if (!/^\d{2}:\d{2}$/.test(s.halfDayAfter) || s.halfDayAfter <= s.workStart || s.halfDayAfter >= s.workEnd)
+    return fail("Half-day cutoff must fall within office hours.");
+  if (!num(s.maxWorkMinutes) || s.maxWorkMinutes <= 0 || s.maxWorkMinutes > 24 * 60)
+    return fail("Maximum counted hours must be between 0 and 24.");
+  // Keep the older lateAfter field in step with start + grace.
+  const lateMin =
+    Number(s.workStart.slice(0, 2)) * 60 + Number(s.workStart.slice(3)) + s.lateGraceMinutes;
+  s = {
+    ...s,
+    lateAfter: `${String(Math.floor(lateMin / 60)).padStart(2, "0")}:${String(lateMin % 60).padStart(2, "0")}`,
+  };
   db.settings = s;
   writeDB(db);
 }
 
-export async function addHoliday(actorId: string, date: string, name: string) {
+export async function addHoliday(
+  actorId: string,
+  date: string,
+  name: string,
+  kind: HolidayKind = "mandatory"
+) {
   await tick();
   const db = readDB();
   actor(db, actorId, "super");
   if (!date || !name.trim()) return fail("Add a date and a name.");
   if (db.holidays.some((h) => h.date === date))
     return fail("There is already a holiday on this date.");
-  db.holidays.push({ id: uid("h"), date, name: name.trim() });
+  db.holidays.push({ id: uid("h"), date, name: name.trim(), kind });
   writeDB(db);
 }
 
@@ -666,6 +722,9 @@ export async function deleteHoliday(actorId: string, holidayId: string) {
   const db = readDB();
   actor(db, actorId, "super");
   db.holidays = db.holidays.filter((h) => h.id !== holidayId);
+  db.optionalHolidayRequests = (db.optionalHolidayRequests ?? []).filter(
+    (r) => r.holidayId !== holidayId
+  );
   writeDB(db);
 }
 
@@ -673,6 +732,160 @@ export async function resetDemoData(actorId: string) {
   await tick();
   actor(readDB(), actorId, "super");
   writeDB(buildSeed());
+}
+
+/* ------------------------------------------------------------------ */
+/* Late reasons, off-site slots and optional holidays                  */
+/* ------------------------------------------------------------------ */
+
+export async function submitLateReason(actorId: string, date: string, reason: string) {
+  await tick();
+  const db = readDB();
+  const u = actor(db, actorId);
+  if (!reason.trim()) return fail("Please add a reason for the late arrival.");
+  const rec = db.attendance.find((r) => r.userId === u.id && r.date === date);
+  if (!rec?.checkIn) return fail("No check-in found for that date.");
+  rec.lateReason = reason.trim();
+  rec.lateReasonAt = new Date().toISOString();
+  writeDB(db);
+}
+
+export interface OffsiteInput {
+  date: string;
+  from: string;
+  to: string;
+  reasonCategory: OffsiteReasonCategory;
+  reason: string;
+}
+
+export async function requestOffsite(actorId: string, input: OffsiteInput) {
+  await tick();
+  const db = readDB();
+  const u = actor(db, actorId);
+  if (!keepsAttendance(u)) return fail("Attendance is not kept for the founder.");
+  if (!input.date || !input.from || !input.to || input.to <= input.from)
+    return fail("Choose a valid date and time slot.");
+  if (input.reasonCategory === "other" && !input.reason.trim())
+    return fail("Please add a short note for other official work.");
+  db.offsiteRequests = db.offsiteRequests ?? [];
+  const clash = db.offsiteRequests.find(
+    (r) =>
+      r.userId === u.id &&
+      r.date === input.date &&
+      (r.status === "pending" || r.status === "approved") &&
+      r.from < input.to &&
+      input.from < r.to
+  );
+  if (clash) return fail("That slot overlaps an off-site request you already made.");
+  db.offsiteRequests.push({
+    id: uid("off"),
+    userId: u.id,
+    date: input.date,
+    from: input.from,
+    to: input.to,
+    reasonCategory: input.reasonCategory,
+    reason: input.reason.trim(),
+    status: "pending",
+    createdAt: new Date().toISOString(),
+  });
+  writeDB(db);
+}
+
+export async function decideOffsite(
+  actorId: string,
+  requestId: string,
+  decision: "approved" | "rejected",
+  note = ""
+) {
+  await tick();
+  const db = readDB();
+  const a = actor(db, actorId, "admin");
+  const req = (db.offsiteRequests ?? []).find((r) => r.id === requestId);
+  if (!req) return fail("This request no longer exists.");
+  if (req.userId === a.id && a.role !== "super_admin")
+    return fail("You cannot decide your own request.");
+  if (req.status !== "pending") return fail(`This request was already ${req.status}.`);
+  req.status = decision;
+  req.decidedBy = a.id;
+  req.decidedAt = new Date().toISOString();
+  req.note = note.trim() || undefined;
+  writeDB(db);
+}
+
+export async function cancelOffsite(actorId: string, requestId: string) {
+  await tick();
+  const db = readDB();
+  const a = actor(db, actorId);
+  const req = (db.offsiteRequests ?? []).find((r) => r.id === requestId);
+  if (!req) return fail("This request no longer exists.");
+  if (req.userId !== a.id && a.role !== "super_admin")
+    return fail("You can only cancel your own request.");
+  if (req.status !== "pending" && req.status !== "approved")
+    return fail(`This request is already ${req.status}.`);
+  req.status = "cancelled";
+  req.decidedAt = new Date().toISOString();
+  writeDB(db);
+}
+
+export async function requestOptionalHoliday(actorId: string, holidayId: string) {
+  await tick();
+  const db = readDB();
+  const u = actor(db, actorId);
+  const holiday = db.holidays.find((h) => h.id === holidayId && h.kind === "optional");
+  if (!holiday) return fail("Optional holiday not found.");
+  db.optionalHolidayRequests = db.optionalHolidayRequests ?? [];
+  const clash = db.optionalHolidayRequests.find(
+    (r) =>
+      r.userId === u.id &&
+      r.holidayId === holidayId &&
+      (r.status === "pending" || r.status === "approved")
+  );
+  if (clash) return fail("You have already requested this holiday.");
+  db.optionalHolidayRequests.push({
+    id: uid("oh"),
+    userId: u.id,
+    holidayId,
+    date: holiday.date,
+    status: "pending",
+    createdAt: new Date().toISOString(),
+  });
+  writeDB(db);
+}
+
+export async function decideOptionalHoliday(
+  actorId: string,
+  requestId: string,
+  decision: "approved" | "rejected",
+  note = ""
+) {
+  await tick();
+  const db = readDB();
+  const a = actor(db, actorId, "admin");
+  const req = (db.optionalHolidayRequests ?? []).find((r) => r.id === requestId);
+  if (!req) return fail("This request no longer exists.");
+  if (req.userId === a.id && a.role !== "super_admin")
+    return fail("You cannot decide your own request.");
+  if (req.status !== "pending") return fail(`This request was already ${req.status}.`);
+  req.status = decision;
+  req.decidedBy = a.id;
+  req.decidedAt = new Date().toISOString();
+  req.note = note.trim() || undefined;
+  writeDB(db);
+}
+
+export async function cancelOptionalHoliday(actorId: string, requestId: string) {
+  await tick();
+  const db = readDB();
+  const a = actor(db, actorId);
+  const req = (db.optionalHolidayRequests ?? []).find((r) => r.id === requestId);
+  if (!req) return fail("This request no longer exists.");
+  if (req.userId !== a.id && a.role !== "super_admin")
+    return fail("You can only cancel your own request.");
+  if (req.status !== "pending" && req.status !== "approved")
+    return fail(`This request is already ${req.status}.`);
+  req.status = "cancelled";
+  req.decidedAt = new Date().toISOString();
+  writeDB(db);
 }
 
 /* ------------------------------------------------------------------ */

@@ -19,7 +19,7 @@ import {
   Tabs,
 } from "@/components/ui";
 import { useApp, useNow } from "@/lib/app";
-import { dayInfo, summarize, type DayInfo } from "@/lib/attendance";
+import { dayInfo, lateBufferForMonth, summarize, type DayInfo } from "@/lib/attendance";
 import { correctAttendance, type CorrectionInput } from "@/lib/db";
 import { addDaysKey, fmtDateTime, fmtDuration, fmtKey, fmtTime, istHHmm, monthKeys, toKey } from "@/lib/time";
 import { keepsAttendance, STATUSES, type PublicUser, type Status, type WorkMode } from "@/lib/types";
@@ -70,23 +70,48 @@ export default function TeamAttendancePage() {
     const keys = monthKeys(ym.y, ym.m).filter((d) => d <= today);
     return people.map((user) => {
       const days = keys.map((d) => dayInfo(user.id, d, rules, user.joinedOn, now));
-      return { user, days, sum: summarize(days) };
+      const buffer = lateBufferForMonth(
+        user.id,
+        `${ym.y}-${String(ym.m + 1).padStart(2, "0")}`,
+        rules,
+        user.joinedOn,
+        now
+      );
+      return { user, days, sum: summarize(days), buffer };
     });
   }, [people, ym, rules, now, today]);
 
   const exportCsv = () => {
-    const head = ["Date", "Employee", "Status", "Mode", "Check-in (IST)", "Check-out (IST)", "Hours", "Missing check-out", "Corrected"];
-    const line = (u: PublicUser, d: DayInfo) => [
-      d.date,
-      u.name,
-      STATE_LABEL[d.state],
-      d.checkIn ? (d.mode ?? "") : "",
-      d.checkIn ? istHHmm(d.checkIn) : "",
-      d.checkOut ? istHHmm(d.checkOut) : "",
-      d.minutes != null && d.checkOut ? (d.minutes / 60).toFixed(2) : "",
-      d.missingCheckout ? "Yes" : "",
-      d.corrected ? "Yes" : "",
+    const head = [
+      "Date", "Employee", "Status", "Mode", "Check-in (IST)", "Check-out (IST)",
+      "Counted hours", "Late minutes", "Late excused", "Late reason",
+      "Buffer remaining after day (min)", "Approved off-site minutes",
+      "Leave type", "Leave reason", "Holiday", "Missing check-out", "Corrected",
     ];
+    const line = (u: PublicUser, d: DayInfo) => {
+      const bufferDay = lateBufferForMonth(u.id, d.date.slice(0, 7), rules, u.joinedOn, now).days.find(
+        (x) => x.date === d.date
+      );
+      return [
+        d.date,
+        u.name,
+        STATE_LABEL[d.state],
+        d.checkIn ? (d.mode ?? "") : "",
+        d.checkIn ? istHHmm(d.checkIn) : "",
+        d.checkOut ? istHHmm(d.checkOut) : "",
+        d.minutes != null && d.checkOut ? (d.minutes / 60).toFixed(2) : "",
+        d.lateMinutes || "",
+        d.lateExcused ? "Yes" : "",
+        d.lateReason ?? "",
+        bufferDay ? bufferDay.remainingAfter : "",
+        d.offsiteMinutes || "",
+        d.leave?.type ?? "",
+        d.leave?.reason ?? "",
+        d.holiday ? `${d.holiday.name}${d.holiday.kind === "optional" ? " (optional)" : ""}` : "",
+        d.missingCheckout ? "Yes" : "",
+        d.corrected ? "Yes" : "",
+      ];
+    };
     if (view === "day") downloadCsv(`bbm-attendance-${date}.csv`, [head, ...dayRows.map((r) => line(r.user, r.info))]);
     else
       downloadCsv(`bbm-attendance-${ym.y}-${String(ym.m + 1).padStart(2, "0")}.csv`, [
@@ -153,6 +178,8 @@ export default function TeamAttendancePage() {
               <option value="all">Office and remote</option>
               <option value="office">Office only</option>
               <option value="remote">Remote only</option>
+              <option value="shoot">Shoot only</option>
+              <option value="offsite">Off-site only</option>
             </select>
           </div>
         ) : (
@@ -256,7 +283,7 @@ export default function TeamAttendancePage() {
                 <table className="w-full">
                   <thead className="border-b border-line">
                     <tr>
-                      {["Employee", "Present", "Late", "Half day", "Absent", "On leave", "Remote", "Missing check-out", "Average day"].map((h) => (
+                      {["Employee", "Present", "Late", "Half day", "Absent", "On leave", "Remote", "Buffer left", "Missing check-out", "Average day"].map((h) => (
                         <th key={h} className={th}>
                           {h}
                         </th>
@@ -264,7 +291,7 @@ export default function TeamAttendancePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
-                    {monthRows.map(({ user, sum }) => (
+                    {monthRows.map(({ user, sum, buffer }) => (
                       <tr key={user.id} className="hover:bg-bg/60">
                         <td className={td}>
                           <div className="flex items-center gap-3">
@@ -272,7 +299,7 @@ export default function TeamAttendancePage() {
                             <span className="font-semibold">{user.name}</span>
                           </div>
                         </td>
-                        {[sum.present, sum.late, sum.halfDay, sum.absent, sum.onLeave, sum.remote, sum.missingCheckout].map((v, i) => (
+                        {[sum.present, sum.late, sum.halfDay, sum.absent, sum.onLeave, sum.remote, `${buffer.remaining}m`, sum.missingCheckout].map((v, i) => (
                           <td key={i} className={`${td} tabular-nums ${v === 0 ? "text-muted" : "font-semibold"}`}>
                             {v}
                           </td>
@@ -284,7 +311,7 @@ export default function TeamAttendancePage() {
                 </table>
               </div>
               <div className="grid gap-x-10 sm:grid-cols-2 lg:hidden">
-                {monthRows.map(({ user, sum }) => (
+                {monthRows.map(({ user, sum, buffer }) => (
                   <div key={user.id} className="border-b border-line py-5">
                     <div className="flex items-center gap-3">
                       <Avatar name={user.name} size={38} />
@@ -301,6 +328,7 @@ export default function TeamAttendancePage() {
                         ["Absent", sum.absent],
                         ["Leave", sum.onLeave],
                         ["Remote", sum.remote],
+                        ["Buffer left", `${buffer.remaining}m`],
                         ["No out", sum.missingCheckout],
                       ].map(([k, v]) => (
                         <div key={k} className="py-1">
@@ -351,6 +379,7 @@ function CorrectModal({ user, info, onClose }: { user: PublicUser; info: DayInfo
     checkOut: info.checkOut ? istHHmm(info.checkOut) : "",
     mode: info.mode ?? "",
     statusOverride: info.record?.statusOverride ?? "",
+    lateExcused: !!info.record?.lateExcused,
     reason: "",
   });
   const [busy, setBusy] = useState(false);
@@ -382,6 +411,8 @@ function CorrectModal({ user, info, onClose }: { user: PublicUser; info: DayInfo
               <option value="">Not set</option>
               <option value="office">Office</option>
               <option value="remote">Remote</option>
+              <option value="shoot">Shoot</option>
+              <option value="offsite">Off-site</option>
             </select>
           </Field>
           <Field label="Status">
@@ -395,6 +426,15 @@ function CorrectModal({ user, info, onClose }: { user: PublicUser; info: DayInfo
             </select>
           </Field>
         </div>
+        <label className="flex min-h-11 items-center gap-3 text-[15px]">
+          <input
+            type="checkbox"
+            className="h-5 w-5 accent-[#8E2453]"
+            checked={!!f.lateExcused}
+            onChange={(e) => set("lateExcused", e.target.checked)}
+          />
+          Remove late mark for a genuine reason (does not use the monthly buffer)
+        </label>
         <Field label="Reason for the change (required)" hint="Saved in the change log with your name.">
           <textarea
             className={`${inputCls} h-20 resize-none py-2.5`}

@@ -17,28 +17,32 @@ import { addDaysKey, atIST, todayKey } from "@/lib/time";
  * Attendance and leaves are generated relative to today's date.
  */
 
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 export const DEFAULT_SETTINGS: Settings = {
   officeLat: 19.456389096351103,
   officeLng: 72.81701723298922,
   radiusM: 100,
-  workStart: "10:00",
-  workEnd: "19:00",
-  lateAfter: "10:15",
+  workStart: "10:30",
+  workEnd: "19:30",
+  lateAfter: "10:45",
   halfDayHours: 4.5,
   weeklyOff: [0],
   leaveAllowance: { casual: 12, sick: 12, paid: 12 },
+  lateBufferMinutes: 180,
+  lateGraceMinutes: 15,
+  halfDayAfter: "11:01",
+  maxWorkMinutes: 9 * 60,
 };
 
 export const SEED_USERS: User[] = [
-  { id: "u-junaid", name: "Junaid S. Khan", title: "Founder", email: "junaid@berryblast.demo", password: "founder123", role: "super_admin", active: true, joinedOn: "2021-04-01" },
-  { id: "u-vikas", name: "Vikas T. Gupta", title: "Co-Founder", email: "vikas@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2021-04-01" },
-  { id: "u-meet", name: "Meet A. Buddhadev", title: "Brand Director", email: "meet@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2022-01-10" },
-  { id: "u-manan", name: "Manan Dave", title: "Growth Partner", email: "manan@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2022-06-01" },
-  { id: "u-riddhi", name: "Riddhi Bose", title: "Creative & Operation Head", email: "riddhi@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2022-09-15" },
-  { id: "u-shubham", name: "Shubham Gupta", title: "Meta Expert", email: "shubham@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2023-03-01" },
-  { id: "u-zeeshan", name: "Zeeshan Shaikh", title: "Senior Social Media Expert", email: "zeeshan@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2023-07-17" },
+  { id: "u-junaid", name: "Junaid S. Khan", title: "Founder", email: "junaid@berryblast.demo", password: "founder123", role: "super_admin", active: true, joinedOn: "2021-04-01", employmentType: "permanent" },
+  { id: "u-vikas", name: "Vikas T. Gupta", title: "Co-Founder", email: "vikas@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2021-04-01", employmentType: "permanent" },
+  { id: "u-meet", name: "Meet A. Buddhadev", title: "Brand Director", email: "meet@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2022-01-10", employmentType: "permanent" },
+  { id: "u-manan", name: "Manan Dave", title: "Growth Partner", email: "manan@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2022-06-01", employmentType: "permanent" },
+  { id: "u-riddhi", name: "Riddhi Bose", title: "Creative & Operation Head", email: "riddhi@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2022-09-15", employmentType: "permanent" },
+  { id: "u-shubham", name: "Shubham Gupta", title: "Meta Expert", email: "shubham@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2023-03-01", employmentType: "permanent" },
+  { id: "u-zeeshan", name: "Zeeshan Shaikh", title: "Senior Social Media Expert", email: "zeeshan@berryblast.demo", password: "demo123", role: "employee", active: true, joinedOn: "2023-07-17", employmentType: "permanent" },
 ];
 
 const FIXED_HOLIDAYS: [string, string][] = [
@@ -89,7 +93,7 @@ export function addPlaces(db: DB): DB {
     if (!a.checkIn || a.checkInAt) continue;
     if (!a.demo) {
       const q = db.loginRequests.find((x) => x.userId === a.userId && x.date === a.date && x.status === "approved");
-      if (q && a.mode === "remote") a.checkInAt = { lat: q.lat, lng: q.lng, accuracy: q.accuracy };
+      if (q && a.mode && a.mode !== "office") a.checkInAt = { lat: q.lat, lng: q.lng, accuracy: q.accuracy };
       continue;
     }
     if (a.corrected) continue;
@@ -118,6 +122,7 @@ export function buildSeed(today: string = todayKey()): DB {
       id: `h-${y}-${md}`,
       date: `${y}-${md}`,
       name,
+      kind: "mandatory" as const,
     }))
   );
 
@@ -186,11 +191,11 @@ export function buildSeed(today: string = todayKey()): DB {
       const r = rng(`${u.id}:${date}`);
       const roll = r();
       if (roll < 0.035) continue; // absent
-      const inMin = 9 * 60 + 38 + r() * 46; // 9:38 to 10:24
+      const inMin = 10 * 60 + 8 + r() * 46; // 10:08 to 10:54
       const halfDay =
         roll > 0.95 ||
         leaves.some((l) => l.userId === u.id && l.halfDay && l.from === date);
-      const outMin = halfDay ? 13 * 60 + 20 + r() * 50 : 18 * 60 + 50 + r() * 55;
+      const outMin = halfDay ? 14 * 60 + 20 + r() * 50 : 19 * 60 + 5 + r() * 50;
       const missingOut = roll > 0.035 && roll < 0.06;
       attendance.push({
         id: `a-${u.id}-${date}`,
@@ -214,5 +219,37 @@ export function buildSeed(today: string = todayKey()): DB {
     holidays,
     settings,
     audit: [],
+    offsiteRequests: [],
+    optionalHolidayRequests: [],
   });
+}
+
+/** Brings saved demo data from older versions up to the current shape, keeping
+ * everything already recorded. New policy fields get the MOM defaults; office
+ * location, radius, weekly offs and leave quotas already saved are preserved. */
+export function upgradeDB(db: DB): DB {
+  const old = db.settings as Partial<Settings>;
+  const untouchedOldTimings =
+    old.workStart === "10:00" && old.workEnd === "19:00";
+  db.settings = {
+    ...structuredClone(DEFAULT_SETTINGS),
+    ...old,
+    leaveAllowance: {
+      ...DEFAULT_SETTINGS.leaveAllowance,
+      ...(old.leaveAllowance ?? {}),
+    },
+    ...(untouchedOldTimings
+      ? {
+          workStart: DEFAULT_SETTINGS.workStart,
+          workEnd: DEFAULT_SETTINGS.workEnd,
+          lateAfter: DEFAULT_SETTINGS.lateAfter,
+        }
+      : {}),
+  };
+  db.holidays = (db.holidays ?? []).map((h) => ({ kind: "mandatory" as const, ...h }));
+  db.users = db.users.map((u) => ({ employmentType: "permanent" as const, ...u }));
+  db.offsiteRequests = db.offsiteRequests ?? [];
+  db.optionalHolidayRequests = db.optionalHolidayRequests ?? [];
+  db.version = DB_VERSION;
+  return db;
 }

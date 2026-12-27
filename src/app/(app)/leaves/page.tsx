@@ -7,7 +7,7 @@ import { PageHead } from "@/components/shell";
 import { Button, EmptyState, ErrorNote, Field, inputCls, Modal, Section, Stat, TONES } from "@/components/ui";
 import { useApp } from "@/lib/app";
 import { countWorkingDays, holidayOn, isWeeklyOff, leaveBalances } from "@/lib/attendance";
-import { applyLeave } from "@/lib/db";
+import { applyLeave, cancelOptionalHoliday, requestOptionalHoliday } from "@/lib/db";
 import { dayOfWeek, fmtKey, monthKeys, todayKey } from "@/lib/time";
 import { LEAVE_TYPES, type LeaveType } from "@/lib/types";
 
@@ -30,7 +30,7 @@ export default function LeavesPage() {
       ),
     [scope.leaves, filter]
   );
-  const balances = leaveBalances(me.id, ym.y, scope.leaves, scope.settings);
+  const balances = leaveBalances(me.id, ym.y, scope.leaves, scope.settings, me);
   const mine = scope.leaves.filter((l) => l.userId === me.id).sort((a, b) => b.from.localeCompare(a.from));
   const waiting = isAdmin
     ? scope.leaves.filter((l) => l.status === "pending" && l.userId !== me.id).sort((a, b) => a.from.localeCompare(b.from))
@@ -83,6 +83,7 @@ export default function LeavesPage() {
         </div>
       </Section>
 
+      <OptionalHolidaysSection />
       <Section
         title="Calendar"
         right={
@@ -130,6 +131,7 @@ export default function LeavesPage() {
             ))}
             {days.map((d) => {
               const holiday = holidayOn(d, scope.holidays);
+              const optional = scope.holidays.find((h) => h.date === d && h.kind === "optional");
               const off = isWeeklyOff(d, scope.settings);
               const items = holiday || off ? [] : shown.filter((l) => l.from <= d && l.to >= d);
               const sel = inDrag(d);
@@ -156,10 +158,10 @@ export default function LeavesPage() {
                   >
                     {Number(d.slice(8))}
                   </span>
-                  {holiday && (
+                  {(holiday || optional) && (
                     <span className="truncate rounded-md bg-[#F1E3AE] px-1 py-0.5 text-[10px] font-semibold text-[#6E540A] sm:px-1.5 sm:text-[11px]">
                       <span className="sm:hidden">Hol</span>
-                      <span className="hidden sm:inline">{holiday.name}</span>
+                      <span className="hidden sm:inline">{(holiday ?? optional)?.name}{optional && !holiday ? " (optional)" : ""}</span>
                     </span>
                   )}
                   {off && !holiday && <span className="hidden text-[11px] text-muted sm:block">Weekly off</span>}
@@ -252,9 +254,14 @@ function ApplyModal({ range, onClose }: { range: { from: string; to: string }; o
   const single = from === to;
   const halfDay = half && single;
   const valid = !!from && !!to && to >= from;
-  const working = valid ? countWorkingDays(from, to, scope.settings, scope.holidays) : 0;
+  const optionalOff = new Set(
+    (scope.optionalHolidayRequests ?? [])
+      .filter((r) => r.userId === me.id && r.status === "approved")
+      .map((r) => r.date)
+  );
+  const working = valid ? countWorkingDays(from, to, scope.settings, scope.holidays, optionalOff) : 0;
   const days = halfDay ? Math.min(0.5, working) : working;
-  const bal = leaveBalances(me.id, Number((from || today).slice(0, 4)), scope.leaves, scope.settings).find((b) => b.type === type);
+  const bal = leaveBalances(me.id, Number((from || today).slice(0, 4)), scope.leaves, scope.settings, me).find((b) => b.type === type);
   const free = bal ? bal.remaining - bal.pending : Infinity;
   const pastBlocked = valid && from < today && type !== "sick";
 
@@ -368,5 +375,46 @@ function ApplyModal({ range, onClose }: { range: { from: string; to: string }; o
         </div>
       </form>
     </Modal>
+  );
+}
+
+
+function OptionalHolidaysSection() {
+  const { me, scope, run } = useApp();
+  const today = todayKey();
+  const optional = scope.holidays.filter((h) => h.kind === "optional" && h.date >= today);
+  const mine = scope.optionalHolidayRequests ?? [];
+  if (!optional.length) return null;
+  return (
+    <Section title="Optional festival holidays">
+      <p className="mb-3 max-w-2xl text-[15px] text-muted">
+        Request an optional holiday here. If approved, it counts as an official holiday and does not use your paid leave.
+      </p>
+      <ul className="divide-y divide-line border-y border-line">
+        {optional.map((h) => {
+          const req = mine.find(
+            (r) => r.userId === me.id && r.holidayId === h.id && (r.status === "pending" || r.status === "approved")
+          );
+          return (
+            <li key={h.id} className="flex flex-wrap items-center gap-3 py-3">
+              <span className="w-40 shrink-0 font-semibold tabular-nums">{fmtKey(h.date, "EEE, d MMM yyyy")}</span>
+              <span className="min-w-0 flex-1">{h.name}</span>
+              {req ? (
+                <>
+                  <span className="text-[13px] font-medium capitalize text-muted">{req.status}</span>
+                  <Button size="sm" variant="ghost" onClick={() => run(() => cancelOptionalHoliday(me.id, req.id), "Optional holiday request cancelled.")}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => run(() => requestOptionalHoliday(me.id, h.id), "Optional holiday requested.")}>
+                  Request
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 }

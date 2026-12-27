@@ -5,9 +5,9 @@ import { useCallback, useMemo, useState } from "react";
 import { leaveDays, leaveLabel, leaveRange } from "@/components/requests";
 import { Button, Chip, Modal, ModeChip, RequestChip, STATE_LABEL, STATE_TONE, StateChip, TONES } from "@/components/ui";
 import { useApp } from "@/lib/app";
-import type { DayInfo } from "@/lib/attendance";
+import { lateBufferForMonth, type DayInfo } from "@/lib/attendance";
 import { fmtDistance, mapsLink } from "@/lib/geo";
-import { atIST, dayOfWeek, fmtDateTime, fmtDuration, fmtHHmm, fmtKey, fmtTime } from "@/lib/time";
+import { dayOfWeek, fmtDateTime, fmtDuration, fmtHHmm, fmtKey, fmtTime } from "@/lib/time";
 
 const WEEK = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -118,7 +118,7 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
 }
 
 function DayDetail({ info, today, onClose }: { info: DayInfo; today: string; onClose: () => void }) {
-  const { me, scope, userName } = useApp();
+  const { me, scope, rules, userName } = useApp();
   const { date } = info;
   const { settings } = scope;
 
@@ -133,7 +133,10 @@ function DayDetail({ info, today, onClose }: { info: DayInfo; today: string; onC
     [scope, me.id, date]
   );
 
-  const lateBy = info.checkIn && info.late ? (Date.parse(info.checkIn) - Date.parse(atIST(date, settings.workStart))) / 60000 : 0;
+  const bufferDay = lateBufferForMonth(me.id, date.slice(0, 7), rules, me.joinedOn).days.find(
+    (d) => d.date === date
+  );
+  const offsite = (scope.offsiteRequests ?? []).filter((r) => r.userId === me.id && r.date === date);
   const note =
     info.state === "None"
       ? date < me.joinedOn
@@ -166,10 +169,23 @@ function DayDetail({ info, today, onClose }: { info: DayInfo; today: string; onC
               {info.checkOut ? fmtTime(info.checkOut) : info.working ? "Still working" : <span className="text-[#982B22]">Missing. Ask an admin to correct it.</span>}
             </Line>
             <Line label={info.working ? "Hours so far" : "Hours"}>{info.minutes != null ? fmtDuration(info.minutes) : "—"}</Line>
-            {info.late && <Line label="Late by">{fmtDuration(lateBy)}</Line>}
+            {info.lateMinutes > 0 && <Line label="Late by">{info.lateMinutes} min{info.lateExcused ? " · excused by admin" : ""}</Line>}
+            {bufferDay && !bufferDay.excused && (
+              <Line label="Late buffer">
+                {bufferDay.counted} min used · {bufferDay.remainingAfter} min left this month
+                {bufferDay.excess > 0 ? ` · ${bufferDay.excess} min over` : ""}
+              </Line>
+            )}
+            {info.lateReason && <Line label="Late reason">{info.lateReason}</Line>}
+            {info.offsiteMinutes > 0 && <Line label="Approved off-site">{fmtDuration(info.offsiteMinutes)}</Line>}
           </>
         )}
-        {info.holiday && <Line label="Holiday">{info.holiday.name}</Line>}
+        {info.holiday && (
+          <Line label="Holiday">
+            {info.holiday.name}
+            {info.holiday.kind === "optional" ? " (optional)" : ""}
+          </Line>
+        )}
         {!info.holiday && info.state !== "Weekly Off" && info.state !== "None" && (
           <Line label="Office hours">
             {fmtHHmm(settings.workStart)} – {fmtHHmm(settings.workEnd)}
@@ -217,6 +233,20 @@ function DayDetail({ info, today, onClose }: { info: DayInfo; today: string; onC
           >
             See location on Google Maps <ExternalLink size={14} />
           </a>
+        </section>
+      ))}
+
+      {offsite.map((r) => (
+        <section key={r.id} className="pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+            <h3 className="text-[17px] font-semibold tracking-[-0.02em]">Shoot / off-site</h3>
+            <RequestChip status={r.status} />
+          </div>
+          <dl className="border-b border-line">
+            <Line label="Time">{fmtHHmm(r.from)} – {fmtHHmm(r.to)}</Line>
+            {r.reason && <Line label="Note">{r.reason}</Line>}
+            {r.note && <Line label="Admin note">{r.note}</Line>}
+          </dl>
         </section>
       ))}
 

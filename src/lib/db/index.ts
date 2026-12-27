@@ -114,7 +114,19 @@ export function subscribe(fn: () => void) {
 /* ------------------------------------------------------------------ */
 
 export async function listDemoAccounts() {
-  if (isBackendMode) return [];
+  if (isBackendMode) {
+    // Client showcase: updated real credentials shown on the login page,
+    // same as the old demo accounts list. Remove before real client use.
+    return [
+      { name: "Junaid S. Khan", title: "Founder", role: "super_admin" as const, email: "junaid@berryblast.demo", password: "BBM-YYwo6piSrBvj!" },
+      { name: "Vikas T. Gupta", title: "Co-Founder", role: "employee" as const, email: "vikas@berryblast.demo", password: "demo123" },
+      { name: "Meet A. Buddhadev", title: "Brand Director", role: "employee" as const, email: "meet@berryblast.demo", password: "demo123" },
+      { name: "Manan Dave", title: "Growth Partner", role: "employee" as const, email: "manan@berryblast.demo", password: "demo123" },
+      { name: "Riddhi Bose", title: "Creative & Operation Head", role: "employee" as const, email: "riddhi@berryblast.demo", password: "demo123" },
+      { name: "Shubham Gupta", title: "Meta Expert", role: "employee" as const, email: "shubham@berryblast.demo", password: "demo123" },
+      { name: "Zeeshan Shaikh", title: "Senior Social Media Expert", role: "employee" as const, email: "zeeshan@berryblast.demo", password: "demo123" },
+    ];
+  }
   return demo.listDemoAccounts();
 }
 

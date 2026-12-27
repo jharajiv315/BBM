@@ -26,7 +26,6 @@ import {
   finalizeApprovedLogin,
   getPendingLoginRequest,
   getSessionUserId,
-  isBackendMode,
   listDemoAccounts,
   requestRemoteLogin,
   submitLocation,
@@ -282,7 +281,6 @@ function LoginForm({ onStep }: { onStep: (r: Awaited<ReturnType<typeof beginLogi
         </Button>
       </form>
 
-      {!isBackendMode && (
       <div className="mt-6">
         <button
           type="button"
@@ -328,7 +326,6 @@ function LoginForm({ onStep }: { onStep: (r: Awaited<ReturnType<typeof beginLogi
           </div>
         )}
       </div>
-      )}
     </div>
   );
 }

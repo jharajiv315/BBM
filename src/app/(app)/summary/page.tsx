@@ -1,14 +1,28 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { leaveLabel } from "@/components/requests";
 import { PageHead } from "@/components/shell";
-import { Button, TONES, type Tone } from "@/components/ui";
+import { Button, STATE_LABEL, TONES, type Tone } from "@/components/ui";
 import { useApp, useNow } from "@/lib/app";
 import { fmtDistance, mapsLink } from "@/lib/geo";
+import { dayInfo } from "@/lib/attendance";
 import { buildDaySummary } from "@/lib/summary";
-import { addDaysKey, fmtDuration, fmtKey, fmtTime, toKey } from "@/lib/time";
+import { addDaysKey, fmtDuration, fmtKey, fmtTime, istHHmm, toKey } from "@/lib/time";
+import { keepsAttendance } from "@/lib/types";
+
+function downloadCsv(name: string, rows: (string | number)[][]) {
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 function Group({ tone, title, count, children }: { tone: Tone; title: string; count: number; children: React.ReactNode }) {
   if (!count) return null;
@@ -46,6 +60,32 @@ export default function SummaryPage() {
   const label = date === yesterday ? "Yesterday" : date === today ? "Today so far" : fmtKey(date, "EEEE");
   const arrow = "grid h-11 w-11 shrink-0 place-items-center rounded-full bg-bg text-ink hover:bg-line disabled:opacity-40";
 
+  const exportCsv = () => {
+    const head = [
+      "Name", "Date", "Status", "Mode", "Check-in", "Check-out",
+      "Counted hours", "Late minutes", "Late reason", "Leave", "Holiday",
+    ];
+    const rows = scope.users
+      .filter((u) => u.active && keepsAttendance(u) && u.joinedOn <= date)
+      .map((user) => {
+        const info = dayInfo(user.id, date, rules, user.joinedOn, now);
+        return [
+          user.name,
+          date,
+          STATE_LABEL[info.state],
+          info.checkIn ? (info.mode ?? "") : "",
+          info.checkIn ? istHHmm(info.checkIn) : "",
+          info.checkOut ? istHHmm(info.checkOut) : "",
+          info.minutes != null && info.checkOut ? (info.minutes / 60).toFixed(2) : "",
+          info.lateMinutes || "",
+          info.lateReason ?? "",
+          info.leave ? `${leaveLabel(info.leave.type)}${info.leave.reason ? ` — ${info.leave.reason}` : ""}` : "",
+          info.holiday ? `${info.holiday.name}${info.holiday.kind === "optional" ? " (optional)" : ""}` : "",
+        ];
+      });
+    downloadCsv(`bbm-summary-${date}.csv`, [head, ...rows]);
+  };
+
   return (
     <>
       <PageHead
@@ -53,6 +93,9 @@ export default function SummaryPage() {
         lead={s.headline[0]}
         actions={
           <>
+            <Button variant="secondary" onClick={exportCsv}>
+              <Download size={16} /> Export CSV
+            </Button>
             <button className={arrow} onClick={() => setDate(addDaysKey(date, -1))} aria-label="Previous day">
               <ChevronLeft size={19} />
             </button>
@@ -110,16 +153,23 @@ export default function SummaryPage() {
                   <span>In {fmtTime(info.checkIn)}</span>
                   {request && (
                     <>
-                      <span>· {fmtDistance(request.distance)} from office</span>
+                      <span>
+                        ·{" "}
+                        {request.locationUnavailable || request.distance == null
+                          ? "Location not shared"
+                          : `${fmtDistance(request.distance)} from office`}
+                      </span>
                       {request.decidedBy && <span>· approved by {userName(request.decidedBy)}</span>}
-                      <a
-                        href={mapsLink(request.lat, request.lng)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-8 items-center gap-1 font-medium text-berry hover:underline"
-                      >
-                        Map <ExternalLink size={12} />
-                      </a>
+                      {request.lat != null && request.lng != null && (
+                        <a
+                          href={mapsLink(request.lat, request.lng)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-8 items-center gap-1 font-medium text-berry hover:underline"
+                        >
+                          Map <ExternalLink size={12} />
+                        </a>
+                      )}
                     </>
                   )}
                 </p>

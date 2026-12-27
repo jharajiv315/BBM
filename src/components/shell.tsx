@@ -114,9 +114,9 @@ export function usePendingCount() {
   if (!isAdmin) return 0;
   return (
     scope.loginRequests.filter((r) => r.status === "pending" && r.userId !== me.id).length +
-    scope.leaves.filter((l) => l.status === "pending" && (l.userId !== me.id || me.role === "super_admin")).length +
-    (scope.offsiteRequests ?? []).filter((r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")).length +
-    (scope.optionalHolidayRequests ?? []).filter((r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")).length
+    scope.leaves.filter((l) => l.status === "pending" && l.userId !== me.id).length +
+    (scope.offsiteRequests ?? []).filter((r) => r.status === "pending" && r.userId !== me.id).length +
+    (scope.optionalHolidayRequests ?? []).filter((r) => r.status === "pending" && r.userId !== me.id).length
   );
 }
 
@@ -138,7 +138,11 @@ function useRequestAlerts() {
     }
     for (const r of logins)
       if (!seen.current.has(r.id))
-        toast.info(`${userName(r.userId)} is asking to log in from ${fmtDistance(r.distance)} away.`, {
+        toast.info(
+          r.locationUnavailable || r.distance == null
+            ? `${userName(r.userId)} is asking to log in without sharing location.`
+            : `${userName(r.userId)} is asking to log in from ${fmtDistance(r.distance)} away.`,
+          {
           href: "/requests",
           label: "Review request",
         });

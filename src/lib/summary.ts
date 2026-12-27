@@ -149,7 +149,7 @@ export function buildReview(scope: Scope, now = Date.now()): ReviewItem[] {
       href: "/requests",
     });
 
-  const leaves = scope.leaves.filter((l) => l.status === "pending" && (l.userId !== me.id || me.role === "super_admin"));
+  const leaves = scope.leaves.filter((l) => l.status === "pending" && l.userId !== me.id);
   if (leaves.length)
     items.push({
       title: plural(leaves.length, "leave request"),
@@ -161,7 +161,7 @@ export function buildReview(scope: Scope, now = Date.now()): ReviewItem[] {
     });
 
   const offsite = (scope.offsiteRequests ?? []).filter(
-    (r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")
+    (r) => r.status === "pending" && r.userId !== me.id
   );
   if (offsite.length)
     items.push({
@@ -171,7 +171,7 @@ export function buildReview(scope: Scope, now = Date.now()): ReviewItem[] {
     });
 
   const optional = (scope.optionalHolidayRequests ?? []).filter(
-    (r) => r.status === "pending" && (r.userId !== me.id || me.role === "super_admin")
+    (r) => r.status === "pending" && r.userId !== me.id
   );
   if (optional.length)
     items.push({

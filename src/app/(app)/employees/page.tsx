@@ -34,7 +34,7 @@ export default function EmployeesPage() {
         right={
           <div className="relative w-full sm:w-64">
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-            <input className={`${inputCls} pl-9`} placeholder="Search by name, email or role" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search employees" />
+            <input className={`${inputCls} pl-9`} placeholder="Search employees" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search employees" />
           </div>
         }
       >

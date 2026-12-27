@@ -92,10 +92,12 @@ export interface LoginRequest {
   userId: string;
   date: string; // IST day the request belongs to
   createdAt: string;
-  lat: number;
-  lng: number;
-  accuracy: number;
-  distance: number;
+  lat?: number;
+  lng?: number;
+  accuracy?: number;
+  distance?: number;
+  /** True when the person could not share location and asked for approval instead. */
+  locationUnavailable?: boolean;
   reason: string;
   reasonCategory?: OffsiteReasonCategory;
   status: RequestStatus;

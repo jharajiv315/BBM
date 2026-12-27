@@ -9,7 +9,7 @@
  * Every action re-checks the actor's role here, not only in the menus.
  */
 import { buildSeed, SEED_USERS } from "@/data/seed";
-import { countWorkingDays, leaveBalances } from "@/lib/attendance";
+import { approvedLeaveOn, approvedOptionalHoliday, countWorkingDays, holidayOn, isWeeklyOff, leaveBalances } from "@/lib/attendance";
 import { haversineMeters } from "@/lib/geo";
 import { atIST, fmtHHmm, istHHmm, todayKey, toKey } from "@/lib/time";
 import {
@@ -65,7 +65,7 @@ function actor(db: DB, id: string, need: "any" | "admin" | "super" = "any") {
 }
 
 /** Only the first check-in of the day counts. */
-function markCheckIn(db: DB, userId: string, at: string, mode: WorkMode, where: Coords) {
+function markCheckIn(db: DB, userId: string, at: string, mode: WorkMode, where?: Coords) {
   const date = toKey(at);
   const rec = db.attendance.find((a) => a.userId === userId && a.date === date);
   if (rec?.checkIn) return;
@@ -128,6 +128,21 @@ export async function beginLogin(
     return { step: "in", user };
   }
 
+  // No location gate when there is nothing to check in for today: already
+  // checked in (e.g. an admin corrected it), weekly off, holiday, or on
+  // approved full-day leave. They just enter; no new check-in is created.
+  const leaveToday = approvedLeaveOn(u.id, today, db.leaves);
+  if (
+    db.attendance.some((a) => a.userId === u.id && a.date === today && a.checkIn) ||
+    isWeeklyOff(today, db.settings) ||
+    holidayOn(today, db.holidays) ||
+    approvedOptionalHoliday(u.id, today, db.holidays, db.optionalHolidayRequests ?? []) ||
+    (leaveToday && !leaveToday.halfDay)
+  ) {
+    session.setSessionUser(u.id);
+    return { step: "in", user };
+  }
+
   // An approval is valid for that person and that day only.
   const approvedToday = db.loginRequests.some(
     (r) => r.userId === u.id && r.date === today && r.status === "approved"
@@ -178,7 +193,7 @@ export async function submitLocation(
 
 export async function requestRemoteLogin(
   userId: string,
-  coords: Coords,
+  coords: Coords | null,
   reason: string,
   reasonCategory: OffsiteReasonCategory = "other"
 ): Promise<LoginRequest> {
@@ -201,15 +216,19 @@ export async function requestRemoteLogin(
     userId: u.id,
     date: toKey(now),
     createdAt: now,
-    lat: coords.lat,
-    lng: coords.lng,
-    accuracy: coords.accuracy,
-    distance: haversineMeters(
-      coords.lat,
-      coords.lng,
-      db.settings.officeLat,
-      db.settings.officeLng
-    ),
+    ...(coords
+      ? {
+          lat: coords.lat,
+          lng: coords.lng,
+          accuracy: coords.accuracy,
+          distance: haversineMeters(
+            coords.lat,
+            coords.lng,
+            db.settings.officeLat,
+            db.settings.officeLng
+          ),
+        }
+      : { locationUnavailable: true }),
     reason: reason.trim(),
     reasonCategory,
     status: "pending",
@@ -388,7 +407,15 @@ export async function decideLoginRequest(
   req.note = note.trim() || undefined;
   // Remote check-in uses the time the person first asked, not the approval time.
   if (decision === "approved")
-    markCheckIn(db, req.userId, req.createdAt, workModeForReason(req.reasonCategory), { lat: req.lat, lng: req.lng, accuracy: req.accuracy });
+    markCheckIn(
+      db,
+      req.userId,
+      req.createdAt,
+      workModeForReason(req.reasonCategory),
+      req.lat != null && req.lng != null && req.accuracy != null
+        ? { lat: req.lat, lng: req.lng, accuracy: req.accuracy }
+        : undefined
+    );
   writeDB(db);
 }
 
@@ -573,7 +600,7 @@ export async function decideLeave(
   const a = actor(db, actorId, "admin");
   const l = db.leaves.find((x) => x.id === leaveId);
   if (!l) return fail("Leave request not found.");
-  if (l.userId === a.id && a.role !== "super_admin")
+  if (l.userId === a.id)
     return fail("You cannot decide your own leave.");
   if (l.status !== "pending")
     return fail(`This leave was already ${l.status}.`);
@@ -802,7 +829,7 @@ export async function decideOffsite(
   const a = actor(db, actorId, "admin");
   const req = (db.offsiteRequests ?? []).find((r) => r.id === requestId);
   if (!req) return fail("This request no longer exists.");
-  if (req.userId === a.id && a.role !== "super_admin")
+  if (req.userId === a.id)
     return fail("You cannot decide your own request.");
   if (req.status !== "pending") return fail(`This request was already ${req.status}.`);
   req.status = decision;
@@ -863,7 +890,7 @@ export async function decideOptionalHoliday(
   const a = actor(db, actorId, "admin");
   const req = (db.optionalHolidayRequests ?? []).find((r) => r.id === requestId);
   if (!req) return fail("This request no longer exists.");
-  if (req.userId === a.id && a.role !== "super_admin")
+  if (req.userId === a.id)
     return fail("You cannot decide your own request.");
   if (req.status !== "pending") return fail(`This request was already ${req.status}.`);
   req.status = decision;

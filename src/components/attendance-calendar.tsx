@@ -218,13 +218,16 @@ function DayDetail({ info, today, onClose }: { info: DayInfo; today: string; onC
           </div>
           <dl className="border-b border-line">
             <Line label="Asked at">{fmtTime(r.createdAt)}</Line>
-            <Line label="Distance from office">{fmtDistance(r.distance)}</Line>
+            <Line label="Location">
+              {r.locationUnavailable || r.distance == null ? "Location not shared" : `${fmtDistance(r.distance)} from office`}
+            </Line>
             {r.reason && <Line label="Reason">{r.reason}</Line>}
             {(r.status === "approved" || r.status === "rejected") && (
               <Line label={r.status === "approved" ? "Approved by" : "Rejected by"}>{userName(r.decidedBy)}</Line>
             )}
             {r.note && <Line label="Note">{r.note}</Line>}
           </dl>
+          {r.lat != null && r.lng != null && (
           <a
             href={mapsLink(r.lat, r.lng)}
             target="_blank"
@@ -233,6 +236,7 @@ function DayDetail({ info, today, onClose }: { info: DayInfo; today: string; onC
           >
             See location on Google Maps <ExternalLink size={14} />
           </a>
+          )}
         </section>
       ))}
 

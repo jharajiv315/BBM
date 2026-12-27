@@ -152,7 +152,9 @@ export default function LoginPage() {
             {stage.s === "away" && (
               <Away stage={stage} onRetry={() => locate(stage.user)} onBack={back} onSent={() => setStage({ s: "waiting" })} />
             )}
-            {stage.s === "geoerror" && <GeoHelp kind={stage.kind} onRetry={() => locate(stage.user)} onBack={back} />}
+            {stage.s === "geoerror" && (
+              <GeoHelp kind={stage.kind} user={stage.user} onRetry={() => locate(stage.user)} onBack={back} onSent={() => setStage({ s: "waiting" })} />
+            )}
             {stage.s === "waiting" && <Waiting onEnter={enter} onBack={back} />}
           </div>
         </div>
@@ -439,7 +441,7 @@ function Away({
 const GEO_HELP: Record<GeoErrorKind, { title: string; text: string; steps: string[] }> = {
   denied: {
     title: "Location access is blocked",
-    text: "We cannot log you in without your location. Allow it for this site, then retry.",
+    text: "Allow location for this site and retry, or ask an admin to approve a Shoot, Work from home or other official work login below.",
     steps: [
       "Tap the lock or settings icon next to the address bar.",
       "Open Permissions (or Site settings) and set Location to Allow.",
@@ -449,7 +451,7 @@ const GEO_HELP: Record<GeoErrorKind, { title: string; text: string; steps: strin
   },
   unavailable: {
     title: "We could not find your location",
-    text: "Your device did not return a position.",
+    text: "Your device did not return a position. Retry, or ask an admin to approve a Shoot, Work from home or other official work login below.",
     steps: [
       "Turn on Location (GPS) in your device settings.",
       "Turn on Wi-Fi, even if you are not connected. It improves accuracy.",
@@ -458,7 +460,7 @@ const GEO_HELP: Record<GeoErrorKind, { title: string; text: string; steps: strin
   },
   timeout: {
     title: "Finding your location took too long",
-    text: "No position arrived within 15 seconds.",
+    text: "No position arrived within 15 seconds. Retry, or ask an admin to approve a Shoot, Work from home or other official work login below.",
     steps: [
       "Check that Location (GPS) is turned on.",
       "Move near a window or step outside for a clearer signal.",
@@ -467,13 +469,44 @@ const GEO_HELP: Record<GeoErrorKind, { title: string; text: string; steps: strin
   },
   unsupported: {
     title: "This browser cannot share location",
-    text: "Location needs a modern browser on a secure (https) page.",
+    text: "Location needs a modern browser on a secure (https) page. You can also ask an admin to approve a Shoot, Work from home or other official work login below.",
     steps: ["Open this page in Chrome or Safari.", "Make sure the address starts with https://.", "Tap Retry."],
   },
 };
 
-function GeoHelp({ kind, onRetry, onBack }: { kind: GeoErrorKind; onRetry: () => void; onBack: () => void }) {
+function GeoHelp({
+  kind,
+  user,
+  onRetry,
+  onBack,
+  onSent,
+}: {
+  kind: GeoErrorKind;
+  user: PublicUser;
+  onRetry: () => void;
+  onBack: () => void;
+  onSent: () => void;
+}) {
   const h = GEO_HELP[kind];
+  const [reason, setReason] = useState("");
+  const [category, setCategory] = useState<OffsiteReasonCategory>("shoot");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const send = async () => {
+    if (category === "other" && !reason.trim()) {
+      setError("Please add a short note for other official work.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await requestRemoteLogin(user.id, null, reason, category);
+      onSent();
+    } catch (e) {
+      setError(msg(e));
+      setBusy(false);
+    }
+  };
   return (
     <Panel tone="red" icon={<MapPinOff size={26} />} title={h.title} text={h.text}>
       <ol className="mb-6 space-y-3 text-[15px] text-ink">
@@ -489,6 +522,46 @@ function GeoHelp({ kind, onRetry, onBack }: { kind: GeoErrorKind; onRetry: () =>
       <Button className="w-full" onClick={onRetry}>
         <LocateFixed size={17} /> Retry
       </Button>
+      <div className="mt-6 border-t border-line pt-5">
+        <p className="mb-4 text-[15px] text-muted">
+          Still cannot share location? Ask an admin to approve your login for today instead.
+        </p>
+        <fieldset className="mb-4">
+          <legend className="mb-1.5 text-[13px] font-semibold">Reason</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {OFFSITE_REASONS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                aria-pressed={category === r.id}
+                onClick={() => setCategory(r.id)}
+                className={`min-h-11 rounded-xl border px-2 text-[13px] font-semibold ${
+                  category === r.id ? "border-berry bg-berry text-white" : "border-line bg-white text-ink hover:bg-blush"
+                }`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <Field label={category === "other" ? "Note" : "Note (optional)"} hint="Your admin will see this with your request.">
+          <textarea
+            className={`${inputCls} h-20 resize-none py-2.5`}
+            placeholder="For example: client shoot in Andheri today"
+            maxLength={200}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </Field>
+        {error && (
+          <div className="mt-3">
+            <ErrorNote>{error}</ErrorNote>
+          </div>
+        )}
+        <Button variant="secondary" className="mt-5 w-full" onClick={send} loading={busy}>
+          Request approval without location
+        </Button>
+      </div>
       <Button variant="ghost" className="mt-2 w-full" onClick={onBack}>
         Back to login
       </Button>
@@ -577,8 +650,8 @@ function Waiting({ onEnter, onBack }: { onEnter: (name: string) => void; onBack:
         {[
           ["Requested by", info.userName],
           ["Sent", fmtDateTime(r.createdAt)],
-          ["Distance from office", fmtDistance(r.distance)],
-          ["GPS accuracy", `±${Math.round(r.accuracy)} m`],
+          ["Location", r.locationUnavailable || r.distance == null ? "Location not shared" : `${fmtDistance(r.distance)} from office`],
+          ...(r.accuracy != null ? [["GPS accuracy", `±${Math.round(r.accuracy)} m`]] : []),
           ["Reason", `${r.reasonCategory === "shoot" ? "Shoot" : r.reasonCategory === "wfh" ? "Work from home" : "Other official work"}${r.reason ? ` — ${r.reason}` : ""}`],
         ].map(([k, v]) => (
           <div key={k} className="flex justify-between gap-4 py-2.5">

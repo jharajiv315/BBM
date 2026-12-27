@@ -31,6 +31,11 @@ export default function LeavesPage() {
     [scope.leaves, filter]
   );
   const balances = leaveBalances(me.id, ym.y, scope.leaves, scope.settings, me);
+  const unpaidMine = scope.leaves.filter(
+    (l) => l.userId === me.id && l.type === "unpaid" && Number(l.from.slice(0, 4)) === ym.y
+  );
+  const unpaidUsed = unpaidMine.filter((l) => l.status === "approved").reduce((n, l) => n + l.days, 0);
+  const unpaidWaiting = unpaidMine.filter((l) => l.status === "pending").reduce((n, l) => n + l.days, 0);
   const mine = scope.leaves.filter((l) => l.userId === me.id).sort((a, b) => b.from.localeCompare(a.from));
   const waiting = isAdmin
     ? scope.leaves.filter((l) => l.status === "pending" && l.userId !== me.id).sort((a, b) => a.from.localeCompare(b.from))
@@ -76,10 +81,15 @@ export default function LeavesPage() {
       />
 
       <Section title={`Balance ${ym.y}`}>
-        <div className="grid grid-cols-3 gap-4 pt-1">
+        <div className="grid grid-cols-2 gap-4 pt-1 sm:grid-cols-4">
           {balances.map((b) => (
             <Stat key={b.type} tone={LEAVE_TONE[b.type]} label={`${b.label}${b.pending ? `, ${b.pending} waiting` : ""}`} value={b.remaining} />
           ))}
+          <Stat
+            tone={LEAVE_TONE.unpaid}
+            label={`Unpaid used${unpaidWaiting ? `, ${unpaidWaiting} waiting` : ""}`}
+            value={unpaidUsed}
+          />
         </div>
       </Section>
 
@@ -384,12 +394,16 @@ function OptionalHolidaysSection() {
   const today = todayKey();
   const optional = scope.holidays.filter((h) => h.kind === "optional" && h.date >= today);
   const mine = scope.optionalHolidayRequests ?? [];
-  if (!optional.length) return null;
   return (
     <Section title="Optional festival holidays">
       <p className="mb-3 max-w-2xl text-[15px] text-muted">
         Request an optional holiday here. If approved, it counts as an official holiday and does not use your paid leave.
       </p>
+      {!optional.length && (
+        <p className="border-y border-line py-4 text-[15px] text-muted">
+          No optional festival holidays are set up yet. An admin can add optional holidays in Settings.
+        </p>
+      )}
       <ul className="divide-y divide-line border-y border-line">
         {optional.map((h) => {
           const req = mine.find(

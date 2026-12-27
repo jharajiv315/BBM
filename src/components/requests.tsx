@@ -99,8 +99,8 @@ export function LeaveCard({ leave, showPerson }: { leave: LeaveRequest; showPers
   const [busy, setBusy] = useState(false);
 
   const own = leave.userId === me.id;
-  // Nobody approves their own leave, except the super admin.
-  const canDecide = isAdmin && leave.status === "pending" && (!own || isSuper);
+  // Nobody approves their own leave, not even the super admin.
+  const canDecide = isAdmin && leave.status === "pending" && !own;
   const canCancel = (own || isSuper) && (leave.status === "pending" || leave.status === "approved");
 
   return (
@@ -149,8 +149,8 @@ export function LeaveCard({ leave, showPerson }: { leave: LeaveRequest; showPers
           )}
         </div>
       )}
-      {own && isAdmin && !isSuper && leave.status === "pending" && (
-        <p className="mt-3 text-xs text-muted">Another admin needs to decide your own leave.</p>
+      {own && isAdmin && leave.status === "pending" && (
+        <p className="mt-3 text-xs text-muted">Another admin needs to decide your own request.</p>
       )}
       <DecideModal
         decision={decision}
@@ -200,16 +200,20 @@ export function LoginRequestCard({ request: r }: { request: LoginRequest }) {
         </div>
         <RequestChip status={r.status} />
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
-        <div>
-          <dt className="text-[13px] text-muted">Distance from office</dt>
-          <dd className="text-2xl font-semibold tracking-[-0.04em]">{fmtDistance(r.distance)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted">GPS accuracy</dt>
-          <dd className="text-2xl font-semibold tracking-[-0.04em]">±{Math.round(r.accuracy)} m</dd>
-        </div>
-      </dl>
+      {r.locationUnavailable || r.distance == null ? (
+        <p className="mt-3 text-[15px] font-medium text-ink">Location not shared</p>
+      ) : (
+        <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
+          <div>
+            <dt className="text-[13px] text-muted">Distance from office</dt>
+            <dd className="text-2xl font-semibold tracking-[-0.04em]">{fmtDistance(r.distance)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted">GPS accuracy</dt>
+            <dd className="text-2xl font-semibold tracking-[-0.04em]">{r.accuracy != null ? `±${Math.round(r.accuracy)} m` : "—"}</dd>
+          </div>
+        </dl>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         <Chip tone="sand" solid>{offsiteReasonLabel(r.reasonCategory)}</Chip>
       </div>
@@ -217,6 +221,7 @@ export function LoginRequestCard({ request: r }: { request: LoginRequest }) {
         <span className="text-muted">Note: </span>
         {r.reason || "Not given"}
       </p>
+      {r.lat != null && r.lng != null && (
       <a
         href={mapsLink(r.lat, r.lng)}
         target="_blank"
@@ -225,6 +230,7 @@ export function LoginRequestCard({ request: r }: { request: LoginRequest }) {
       >
         <MapPin size={15} /> Open in Google Maps <ExternalLink size={13} />
       </a>
+      )}
       <DecisionLine by={r.decidedBy} at={r.decidedAt} note={r.note} />
       {r.status === "pending" &&
         (own ? (
@@ -260,7 +266,7 @@ export function OffsiteCard({ request: r }: { request: OffsiteRequest }) {
   const { me, isAdmin, isSuper, userName, run } = useApp();
   const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
   const own = r.userId === me.id;
-  const canDecide = isAdmin && r.status === "pending" && (!own || isSuper);
+  const canDecide = isAdmin && r.status === "pending" && !own;
   const canCancel = (own || isSuper) && (r.status === "pending" || r.status === "approved");
   return (
     <div className="border-b border-line py-5">
@@ -300,6 +306,9 @@ export function OffsiteCard({ request: r }: { request: OffsiteRequest }) {
           )}
         </div>
       )}
+      {own && isAdmin && r.status === "pending" && (
+        <p className="mt-3 text-xs text-muted">Another admin needs to decide your own request.</p>
+      )}
       <DecideModal
         decision={decision}
         subject="this off-site slot"
@@ -318,7 +327,7 @@ export function OptionalHolidayCard({ request: r }: { request: OptionalHolidayRe
   const [decision, setDecision] = useState<"approved" | "rejected" | null>(null);
   const holiday = scope.holidays.find((h) => h.id === r.holidayId);
   const own = r.userId === me.id;
-  const canDecide = isAdmin && r.status === "pending" && (!own || isSuper);
+  const canDecide = isAdmin && r.status === "pending" && !own;
   const canCancel = (own || isSuper) && (r.status === "pending" || r.status === "approved");
   return (
     <div className="border-b border-line py-5">
@@ -354,6 +363,9 @@ export function OptionalHolidayCard({ request: r }: { request: OptionalHolidayRe
             </Button>
           )}
         </div>
+      )}
+      {own && isAdmin && r.status === "pending" && (
+        <p className="mt-3 text-xs text-muted">Another admin needs to decide your own request.</p>
       )}
       <DecideModal
         decision={decision}

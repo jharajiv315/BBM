@@ -93,7 +93,8 @@ export function addPlaces(db: DB): DB {
     if (!a.checkIn || a.checkInAt) continue;
     if (!a.demo) {
       const q = db.loginRequests.find((x) => x.userId === a.userId && x.date === a.date && x.status === "approved");
-      if (q && a.mode && a.mode !== "office") a.checkInAt = { lat: q.lat, lng: q.lng, accuracy: q.accuracy };
+      if (q && q.lat != null && q.lng != null && q.accuracy != null && a.mode && a.mode !== "office")
+        a.checkInAt = { lat: q.lat, lng: q.lng, accuracy: q.accuracy };
       continue;
     }
     if (a.corrected) continue;
@@ -147,6 +148,10 @@ export function buildSeed(today: string = todayKey()): DB {
     const halfDay = !!extra.halfDay;
     const days = halfDay ? 0.5 : countWorkingDays(from, to, settings, holidays);
     const decided = status === "approved" || status === "rejected";
+    // A request cannot be created or decided in the future.
+    const createdOn = addDaysKey(from, -4) > today ? today : addDaysKey(from, -4);
+    const decidedOnRaw = addDaysKey(from, -3);
+    const decidedOn = decidedOnRaw > today ? today : decidedOnRaw < createdOn ? createdOn : decidedOnRaw;
     return {
       id: `l-seed-${n}`,
       userId,
@@ -157,9 +162,9 @@ export function buildSeed(today: string = todayKey()): DB {
       days,
       reason,
       status,
-      createdAt: atIST(addDaysKey(from, -4), "11:20"),
+      createdAt: atIST(createdOn, "11:20"),
       decidedBy: decided ? "u-junaid" : undefined,
-      decidedAt: decided ? atIST(addDaysKey(from, -3), "16:05") : undefined,
+      decidedAt: decided ? atIST(decidedOn, "16:05") : undefined,
       demo: true,
       ...extra,
     };

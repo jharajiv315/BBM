@@ -19,13 +19,11 @@ export const metadata: Metadata = {
     url: "https://bbm-smoky-kappa.vercel.app",
     siteName: "BBM Attendance",
     type: "website",
-    images: [{ url: "/og.png", width: 1200, height: 630, alt: "BBM Attendance — Berry Blast Media" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "BBM Attendance",
     description: "Check-ins, leaves & approvals for the Berry Blast Media team.",
-    images: ["/og.png"],
   },
 };
 

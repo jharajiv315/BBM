@@ -6,7 +6,7 @@ import { PageHead } from "@/components/shell";
 import { useToast } from "@/components/toast";
 import { Button, ConfirmDialog, EmptyState, Field, inputCls, Section } from "@/components/ui";
 import { useApp } from "@/lib/app";
-import { addHoliday, deleteHoliday, resetDemoData, saveSettings } from "@/lib/db";
+import { addHoliday, deleteHoliday, isBackendMode, resetDemoData, saveSettings } from "@/lib/db";
 import { getPosition, mapsLink } from "@/lib/geo";
 import { fmtKey, todayKey } from "@/lib/time";
 import type { HolidayKind, Settings } from "@/lib/types";
@@ -228,6 +228,7 @@ export default function SettingsPage() {
         </div>
       </Section>
 
+      {!isBackendMode && (
       <Section title="Demo data">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="max-w-xl text-sm text-ink/85">
@@ -238,6 +239,7 @@ export default function SettingsPage() {
           </Button>
         </div>
       </Section>
+      )}
 
       <ConfirmDialog
         open={reset}

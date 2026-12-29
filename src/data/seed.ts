@@ -20,8 +20,8 @@ import { addDaysKey, atIST, todayKey } from "@/lib/time";
 export const DB_VERSION = 3;
 
 export const DEFAULT_SETTINGS: Settings = {
-  officeLat: 19.456389096351103,
-  officeLng: 72.81701723298922,
+  officeLat: 19.2873989,
+  officeLng: 72.8644481,
   radiusM: 100,
   workStart: "10:30",
   workEnd: "19:30",

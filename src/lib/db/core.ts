@@ -258,11 +258,14 @@ export function createCore(env: CoreEnv) {
     const u = actor(db, userId);
     const { officeLat, officeLng, radiusM } = db.settings;
     const distance = haversineMeters(coords.lat, coords.lng, officeLat, officeLng);
-    if (coords.accuracy > WEAK_GPS_METERS)
-      return { step: "weak", distance, accuracy: coords.accuracy };
-    if (distance > radiusM)
-      return { step: "outside", distance, accuracy: coords.accuracy };
-    markCheckIn(db, u.id, new Date().toISOString(), "office", coords);
+    // The super admin never needs anyone's approval to check in, from anywhere.
+    if (u.role !== "super_admin") {
+      if (coords.accuracy > WEAK_GPS_METERS)
+        return { step: "weak", distance, accuracy: coords.accuracy };
+      if (distance > radiusM)
+        return { step: "outside", distance, accuracy: coords.accuracy };
+    }
+    markCheckIn(db, u.id, new Date().toISOString(), distance > radiusM ? "remote" : "office", coords);
     writeDB(db);
     session.setSessionUser(u.id);
     return { step: "in" };
@@ -274,11 +277,23 @@ export function createCore(env: CoreEnv) {
     reason: string,
     reasonCategory: OffsiteReasonCategory = "other"
   ): Promise<LoginRequest> {
-    if (reasonCategory === "other" && !reason.trim())
-      return fail("Please add a short note for other official work.");
     await tick();
     const db = readDB();
     const u = actor(db, userId);
+    // Super admin: check in directly, no approval request is ever created.
+    if (u.role === "super_admin") {
+      const now = new Date().toISOString();
+      markCheckIn(db, u.id, now, workModeForReason(reasonCategory), coords ?? undefined);
+      writeDB(db);
+      session.setSessionUser(u.id);
+      return {
+        id: uid("lr"), userId: u.id, date: toKey(now), createdAt: now,
+        reason: reason.trim(), reasonCategory, status: "approved",
+        decidedBy: u.id, decidedAt: now,
+      };
+    }
+    if (reasonCategory === "other" && !reason.trim())
+      return fail("Please add a short note for other official work.");
     // One pending request per person.
     const existing = db.loginRequests.find(
       (r) => r.userId === u.id && r.status === "pending"
@@ -439,7 +454,8 @@ export function createCore(env: CoreEnv) {
     const today = todayKey();
     const rec = db.attendance.find((a) => a.userId === u.id && a.date === today);
     if (!rec?.checkIn || !rec.checkOut) return fail("You are not checked out today.");
-    if (!rec.mode || rec.mode === "office") {
+    // Super admin checks in again from anywhere, no approval or radius check.
+    if (u.role !== "super_admin" && (!rec.mode || rec.mode === "office")) {
       if (!coords) return fail("Your location is needed to check in again.");
       const { officeLat, officeLng, radiusM } = db.settings;
       if (coords.accuracy > WEAK_GPS_METERS)

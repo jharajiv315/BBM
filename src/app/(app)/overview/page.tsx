@@ -100,9 +100,15 @@ export default function OverviewPage() {
   const doCheckIn = async () => {
     setBusy(true);
     await run(async () => {
-      const coords = await getPosition().catch(() => {
+      const coords = await getPosition().catch(async () => {
+        // Super admin checks in without location or anyone's approval.
+        if (isSuper) {
+          await requestRemoteLogin(me.id, null, "", "wfh");
+          return null;
+        }
         throw new Error("We could not get your location. Allow location for this site and try again.");
       });
+      if (!coords) return;
       const result = await submitLocation(me.id, coords);
       if (result.step === "weak")
         throw new Error("Weak GPS signal. Move near a window and try again.");
@@ -129,7 +135,7 @@ export default function OverviewPage() {
     setBusy(true);
     await run(async () => {
       const coords =
-        info.mode && info.mode !== "office"
+        isSuper || (info.mode && info.mode !== "office")
           ? undefined
           : await getPosition().catch(() => {
               throw new Error("We could not get your location. Allow location for this site and try again.");

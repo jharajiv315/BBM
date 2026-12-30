@@ -189,6 +189,11 @@ function Frame({ children }: { children: React.ReactNode }) {
   useRequestAlerts();
 
   useEffect(() => setSheet(false), [pathname]);
+  // Prefetch every app page once, so phone navigation is instant client-side
+  // (no full reload) and swipe/back moves within app history.
+  useEffect(() => {
+    ROUTES.forEach((r) => router.prefetch(r.href));
+  }, [router]);
   useEffect(() => {
     if (!sheet) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && setClosing(true);
@@ -344,7 +349,7 @@ function Frame({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <main key={pathname} className="stagger mx-auto max-w-[1120px] pb-32 lg:max-w-[1680px] lg:px-4 lg:pb-16">
+      <main className="stagger mx-auto max-w-[1120px] pb-32 lg:max-w-[1680px] lg:px-4 lg:pb-16">
         {denied ? <Denied /> : skip ? null : children}
       </main>
 
